@@ -25,7 +25,6 @@
     "vitest": "^5.0.5"
   },
   "dependencies": {
-    "@combine/iam-browser": "file:../../iam/packages/iam-browser",
     "@tanstack/react-query": "^5.104.0",
     "@unlearnarc/algo-visualizer": "file:../packages/algo-visualizer",
     "axios": "^1.20.0",
