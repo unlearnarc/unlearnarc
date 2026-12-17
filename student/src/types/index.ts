@@ -46,7 +46,22 @@ export interface CourseProgress {
   totalTopics: number;
   completedTopics: number;
   bestCourseScore: number | null;
-  topics: { topicId: string; topicName: string; completed: boolean; bestScore: number | null }[];
+  topics: { topicId: string; topicName: string; completed: boolean; bestScore: number | null; manuallyCompleted?: boolean }[];
+}
+
+export interface CourseMindMap {
+  courseId: string;
+  courseName: string;
+  completed: boolean;
+  completedTopics: number;
+  totalTopics: number;
+  topics: {
+    topicId: string;
+    name: string;
+    completed: boolean;
+    lastScore: number | null;
+    lastAttemptAt: string | null;
+  }[];
 }
 
 // ── Topic ───────────────────────────────────────────────────────────────────
@@ -352,6 +367,7 @@ export interface UserProfile {
   authProvider?: string;
   isActive?: boolean;
   createdAt?: string;
+  focusOwnProgress?: boolean;
   // ── daily-activity streak ──
   currentStreak?: number;
   longestStreak?: number;

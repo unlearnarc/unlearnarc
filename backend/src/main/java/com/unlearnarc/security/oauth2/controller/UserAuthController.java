@@ -171,7 +171,8 @@ public class UserAuthController {
             // ── mascot companion preferences ──
             String    mascotCharacter,
             String    mascotVibe,
-            Boolean   mascotMuted
+            Boolean   mascotMuted,
+            Boolean   focusOwnProgress
     ) {
         public static UserProfileResponse from(User u) {
             // Compute the "live" current streak without mutating state: a streak
@@ -186,7 +187,7 @@ public class UserAuthController {
                     u.getRegion(), u.getRank(), u.getPoints(),
                     u.getProfilePicture(), u.getIsActive(),
                     current, u.getLongestStreak(), last,
-                    u.getMascotCharacter(), u.getMascotVibe(), u.getMascotMuted());
+                    u.getMascotCharacter(), u.getMascotVibe(), u.getMascotMuted(), u.getFocusOwnProgress());
         }
     }
 }

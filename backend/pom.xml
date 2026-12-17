@@ -173,6 +173,13 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- JSON Schema Draft 2020-12 validation for Generative UI Engine -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>1.5.4</version>
+        </dependency>
+
         <!-- H2 in-memory DB — lets integration tests boot with zero external
              dependencies (no MySQL needed) under the "test" profile. -->
         <dependency>

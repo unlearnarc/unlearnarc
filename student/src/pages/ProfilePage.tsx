@@ -13,6 +13,8 @@ import { ProfileAvatar } from '../components/ui/ProfileAvatar';
 import './profile.css';
 import { NotificationSettings } from '../pwa/NotificationSettings';
 import { ProfileSharing } from '../components/profile/ProfileSharing';
+import { LearningPreferences } from '../components/profile/LearningPreferences';
+import { LearningJournal } from '../components/profile/LearningJournal';
 
 export const ProfilePage: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -24,8 +26,8 @@ export const ProfilePage: React.FC = () => {
   const days = (value?: number) => value == null ? '—' : t('profile.compact.days', { count: value, defaultValue: '{{count}} days' });
   const stats = [
     { icon: Trophy, label: t('profile.points'), value: number(user.points) },
-    { icon: Flame, label: t('profile.compact.currentStreak', 'Current streak'), value: days(user.currentStreak) },
-    { icon: Flame, label: t('profile.compact.bestStreak', 'Best streak'), value: days(user.longestStreak) },
+    { icon: Flame, label: t('learningJournal.visitRun', 'Consecutive visit days'), value: days(user.currentStreak) },
+    { icon: Flame, label: t('learningJournal.bestVisitRun', 'Longest visit run'), value: days(user.longestStreak) },
   ];
   const joined = user.createdAt ? new Date(user.createdAt) : null;
 
@@ -57,6 +59,8 @@ export const ProfilePage: React.FC = () => {
       </section>
 
       <div className="profile-grid">
+        <LearningPreferences />
+        <LearningJournal />
         <StreakCalendar />
         {/* Mascot settings temporarily paused.
         <section className="card profile-buddy" aria-labelledby="profile-buddy-title">

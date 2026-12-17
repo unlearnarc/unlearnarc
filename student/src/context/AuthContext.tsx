@@ -2,13 +2,17 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { userAuthAPI } from '../api/endpoints';
 import type { UserProfile } from '../types';
 import { disablePush } from '../pwa/notifications';
+// import { combineLogout, startCombineLogin, VIA_COMBINE_KEY } from '../auth/combine';
 
 interface AuthContextType {
   user: UserProfile | null;
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  /** Sign in with Google OAuth2. */
   loginWithGoogle: () => void;
+  // /** Sign in (or register) with a Combine account through the IAM. */
+  // loginWithCombine: (register?: boolean) => Promise<void>;
   logout: () => void;
   setTokenFromCallback: (token: string, refreshToken: string, userData: Partial<UserProfile>) => void;
   /** Merge updated fields into the cached user (e.g. after a region change). */
@@ -89,18 +93,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [token]);
 
   const loginWithGoogle = useCallback(() => {
-    // Redirect to the backend Spring Security OAuth2 initiation endpoint.
-    // Spring forwards the browser to Google with the registered redirect_uri
-    // (<backend>/oauth2/callback/google) and, on success, redirects back to
-    // OAUTH2_REDIRECT_URI (http://localhost:3002/auth/callback).
-    //
-    // Local dev: VITE_API_URL is empty, so we hit the RELATIVE "/oauth2/..."
-    // path which Vite proxies to the backend — keeping the whole flow on the
-    // localhost:3002 origin so the JWT lands on the same origin the app reads.
-    // Cloud: VITE_API_URL points at the Render backend origin directly.
     const apiOrigin = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
     window.location.href = `${apiOrigin}/oauth2/authorization/google`;
   }, []);
+
+  // const loginWithCombine = useCallback((register = false) => startCombineLogin(register), []);
 
   const setTokenFromCallback = useCallback((
     accessToken: string,
@@ -136,6 +133,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('ua_user_token');
     localStorage.removeItem('ua_user_refresh');
     localStorage.removeItem('ua_user');
+    // // A Combine sign-in also has an IAM session; end it so the next visit asks again.
+    // if (localStorage.getItem(VIA_COMBINE_KEY)) {
+    //   localStorage.removeItem(VIA_COMBINE_KEY);
+    //   void combineLogout().catch(() => {});
+    // }
   }, []);
 
   return (
@@ -146,6 +148,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuthenticated: !!token,
         isLoading,
         loginWithGoogle,
+        // loginWithCombine,
         logout,
         setTokenFromCallback,
         updateUser,

@@ -2,8 +2,9 @@ import api from './client';
 
 // ── Auth ───────────────────────────────────────────────────────────────────
 export const authAPI = {
-  login: (email: string, password: string) =>
-    api.post('/auth/login', { email, password }),
+  login: (email: string, password: string) => api.post('/auth/login', { email, password }),
+  // /** Trades a Combine IAM access token (ADMIN role) for an admin session. */
+  // iam: (accessToken: string) => api.post('/auth/iam', { accessToken }),
   health: () => api.get('/auth/health'),
 };
 

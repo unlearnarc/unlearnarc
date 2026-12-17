@@ -48,12 +48,6 @@
         },
         "variables": {
           "target": 1
-        },
-        "input": {
-          "key": "linear-search-prediction",
-          "type": "NUMBER",
-          "prompt": "Predict the returned index for target 1.",
-          "expected": 3
         }
       },
       {

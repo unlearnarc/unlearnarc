@@ -39,11 +39,16 @@ public class DailyQuizService {
     }
     private DailySession owned(String user,String id){return sessions.findById(id).filter(s->s.getUserId().equals(user)).orElseThrow(()->new EntityNotFoundException("Daily quiz unavailable"));}
     public SessionView today(String email,boolean generate) {
+        return today(email, generate, false);
+    }
+    public SessionView today(String email,boolean generate,boolean enrolledEasy) {
         User u=owner(email); ZoneId zone=zone(u.getId()); LocalDate date=LocalDate.now(clock.withZone(zone));
         DailySession s=sessions.findByUserIdAndLearningDate(u.getId(),date).orElse(null);
-        if(s!=null) return view(s);
+        // Only an empty, unstarted session can be populated by the starter option.
+        if(s!=null && (!generate || !enrolledEasy || !s.getStatus().equals("GENERATED") || s.getStartedAt()!=null
+                || !items.findBySessionIdOrderByPosition(s.getId()).isEmpty())) return view(s);
         if(!generate) return null;
-        var profile=profiles.load(u.getId(),date,zone);
+        var profile=profiles.load(u.getId(),date,zone,enrolledEasy);
         // Batch options once; malformed keys are excluded before allocation.
         List<Answer> answers=profile.questions().isEmpty()?List.of():em.createQuery("select a from Answer a where a.questionId in :ids order by a.displayOrder,a.id",Answer.class)
             .setParameter("ids",profile.questions().keySet()).getResultList();
@@ -55,16 +60,21 @@ public class DailyQuizService {
                 && (q.getQuestionType()==Question.QuestionType.MCQ ? correct==1 : q.getQuestionType()==Question.QuestionType.MULTIPLE_CORRECT && correct>=2);
         }).toList();
         int budget=plans.findByUserId(u.getId()).map(p->Math.max(1,p.getDailyMinutes()*2/3)).orElse(rules.getTargetCount());
-        var picks=rules.select(eligible,profile.evidence(),profile.learned(),date,zone,budget);
+        Set<String> completed = new HashSet<>();
+        profile.topics().values().stream().filter(DailyLearningProfile.TopicInfo::completed).forEach(t -> completed.add(t.id()));
+        var picks=rules.select(eligible,profile.evidence(),profile.learned(),completed,date,zone,budget);
         List<String> notices=new ArrayList<>(profile.notices());
-        if(picks.isEmpty()) notices.add("No eligible questions are available. Explore or enroll in a course and study an introductory lesson.");
+        if(picks.isEmpty()) notices.add(enrolledEasy
+            ? "No eligible easy questions are available in beginner topics of your enrolled courses. Enroll in a course with beginner quiz content or try again when questions are added."
+            : "No eligible questions are available. Try starter practice from your enrolled courses, or explore a course.");
         if(!picks.isEmpty() && picks.size()<rules.getMinimumUsefulSize()) notices.add("This short practice does not cover your overall knowledge.");
         if(picks.size()<Math.min(rules.getTargetCount(),budget)) notices.add("The quiz is shorter because the appropriate distinct question pool is limited.");
         if(picks.stream().anyMatch(Pick::repeated)) notices.add("A limited question bank means you may encounter a question you have seen before.");
         if(picks.stream().anyMatch(Pick::relaxedDifficulty)) notices.add("Difficulty preferences were adjusted to the available question bank.");
         for(var e:profile.evidence().values()) if((e.state()==State.NEEDS_FOUNDATION||e.state()==State.NEEDS_PRACTICE) && eligible.stream().noneMatch(c->c.topic().equals(e.topic())))
             notices.add("Practice questions are unavailable for "+profile.topics().get(e.topic()).name()+". Revisit its lesson from Learning insights.");
-        s=new DailySession(); s.setUserId(u.getId());s.setLearningDate(date);s.setTimeZone(zone.getId());s.setGeneratedAt(clock.instant());s.setNotices(write(notices));sessions.saveAndFlush(s);
+        if(s==null) s=new DailySession();
+        s.setUserId(u.getId());s.setLearningDate(date);s.setTimeZone(zone.getId());s.setGeneratedAt(clock.instant());s.setNotices(write(notices));sessions.saveAndFlush(s);
         int position=0;
         for(Pick p:picks){Question q=profile.questions().get(p.question().id());var topic=profile.topics().get(p.question().topic());
             DailyItem i=new DailyItem();i.setSessionId(s.getId());i.setUserId(u.getId());i.setQuestionId(q.getId());i.setPosition(position++);
@@ -95,7 +105,7 @@ public class DailyQuizService {
     }
     public List<Insight> insights(String email,boolean revisions){User u=owner(email);ZoneId z=zone(u.getId());var p=profiles.load(u.getId(),LocalDate.now(clock.withZone(z)),z);
         return p.topics().values().stream().sorted(Comparator.comparing(DailyLearningProfile.TopicInfo::id)).filter(t->!revisions||p.evidence().get(t.id()).nextReview()!=null)
-            .map(t->new Insight(t.id(),t.name(),href(t.course(),t.id()),p.evidence().get(t.id()),DailyQuizRules.explanation(rules.reason(p.evidence().get(t.id()),p.learned().contains(t.id()))))).toList();}
+            .map(t->new Insight(t.id(),t.name(),href(t.course(),t.id()),p.evidence().get(t.id()),DailyQuizRules.explanation(rules.reason(p.evidence().get(t.id()),p.learned().contains(t.id()),t.completed())),t.completed(),t.bestScore())).toList();}
     private String href(String course,String topic){return course==null?null:"/courses/"+course+"?topic="+topic;}
     private SessionView view(DailySession s){List<DailyItem> qs=items.findBySessionIdOrderByPosition(s.getId());List<ItemView> views=qs.stream().map(i->{
         boolean answered=i.getAnsweredAt()!=null;Set<String> key=new TreeSet<>();List<KeyOption> os=options(i);if(answered)os.stream().filter(KeyOption::correct).forEach(o->key.add(o.id()));

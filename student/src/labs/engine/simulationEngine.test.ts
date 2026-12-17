@@ -12,6 +12,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { SimulationEngine } from './simulationEngine';
 import { SeededRandom } from './seededRandom';
 import { trafficSurgeScenario } from '../scenarios/trafficSurge';
+import { blankSandboxScenario, SANDBOX_PRESETS } from '../scenarios/blankSandbox';
+import { validateConnection } from './connectionRules';
+import { analyzeTopology } from './architectureAdvisor';
 import type { LabScenario, StudentAction } from './types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -477,5 +480,177 @@ describe('SimulationEngine — snapshot', () => {
     const second = engine.getDrainedLogs();
     expect(first.length).toBeGreaterThanOrEqual(0);
     expect(second.length).toBe(0);  // drained
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HARDWARE PHYSICS & SANDBOX ROUTING
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('SimulationEngine — hardware physics & sandbox', () => {
+  it('blankSandboxScenario starts with an empty topology', () => {
+    const engine = new SimulationEngine(blankSandboxScenario);
+    const snap = engine.snapshot('idle');
+    expect(snap.topology.nodes.length).toBe(0);
+    expect(snap.topology.edges.length).toBe(0);
+  });
+
+  it('detects network bandwidth bottleneck when payload * RPS exceeds NIC speed', () => {
+    const scenario = {
+      ...blankSandboxScenario,
+      initialTopology: {
+        schemaVersion: 2,
+        nodes: [
+          {
+            id: 'c1', kind: 'client' as const, label: 'Users',
+            config: { concurrentUsers: 1000, requestsPerSecond: 500, payloadSizeKb: 512, burstFactor: 1, readRatio: 0.8 },
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: 's1', kind: 'service' as const, label: 'App Server',
+            config: { replicas: 1, cpuCores: 8, memoryMb: 16384, storageGb: 100, networkBandwidthMbps: 500, maxRequestsPerSecond: 5000, avgServiceTimeMs: 10, maxConcurrentRequests: 500 },
+            position: { x: 200, y: 0 },
+          },
+        ],
+        edges: [{ id: 'e1', fromId: 'c1', toId: 's1' }],
+      },
+    };
+    const engine = new SimulationEngine(scenario);
+    runTicks(engine, 10, 100);
+    const m = engine.snapshot('running').metrics['s1']!;
+    // 500 RPS * 512 KB * 8 / 1000 = 2048 Mbps > 500 Mbps NIC
+    expect(m.bottleneck).toBe('network');
+    expect(m.saturation).toBeGreaterThanOrEqual(0.99);
+    expect(m.bandwidthUsedMbps).toBeGreaterThan(500);
+  });
+
+  it('look-aside Redis cache offloads DB reads when wired alongside DB', () => {
+    const preset = SANDBOX_PRESETS.find(p => p.id === 'app-redis-db')!;
+    const engine = new SimulationEngine({ ...blankSandboxScenario, initialTopology: preset.topology });
+    runTicks(engine, 150, 100); // 15s to warm up cache
+    const snap = engine.snapshot('running');
+    const appIn = snap.metrics['service-1']!.requestsIn;
+    const dbIn = snap.metrics['db-1']!.requestsIn;
+    expect(dbIn).toBeLessThan(appIn * 0.4);
+  });
+
+  it('load balancer splits traffic across multiple app servers', () => {
+    const scenario = {
+      ...blankSandboxScenario,
+      initialTopology: {
+        schemaVersion: 2,
+        nodes: [
+          {
+            id: 'c1', kind: 'client' as const, label: 'Users',
+            config: { concurrentUsers: 1000, requestsPerSecond: 400, payloadSizeKb: 16, burstFactor: 1, readRatio: 0.8 },
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: 'lb1', kind: 'load_balancer' as const, label: 'LB',
+            config: { algorithm: 'round_robin' as const, healthCheckIntervalMs: 5000, maxConnectionsPerBackend: 5000, networkBandwidthMbps: 10000 },
+            position: { x: 150, y: 0 },
+          },
+          {
+            id: 's1', kind: 'service' as const, label: 'App 1',
+            config: { replicas: 1, cpuCores: 4, memoryMb: 8192, storageGb: 50, networkBandwidthMbps: 1000, maxRequestsPerSecond: 500, avgServiceTimeMs: 20, maxConcurrentRequests: 200 },
+            position: { x: 300, y: -80 },
+          },
+          {
+            id: 's2', kind: 'service' as const, label: 'App 2',
+            config: { replicas: 1, cpuCores: 4, memoryMb: 8192, storageGb: 50, networkBandwidthMbps: 1000, maxRequestsPerSecond: 500, avgServiceTimeMs: 20, maxConcurrentRequests: 200 },
+            position: { x: 300, y: 80 },
+          },
+        ],
+        edges: [
+          { id: 'e1', fromId: 'c1', toId: 'lb1' },
+          { id: 'e2', fromId: 'lb1', toId: 's1' },
+          { id: 'e3', fromId: 'lb1', toId: 's2' },
+        ],
+      },
+    };
+    const engine = new SimulationEngine(scenario);
+    runTicks(engine, 10, 100);
+    const snap = engine.snapshot('running');
+    expect(Math.round(snap.metrics['s1']!.requestsIn)).toBe(20); // 200 RPS * 0.1s
+    expect(Math.round(snap.metrics['s2']!.requestsIn)).toBe(20);
+  });
+
+  it('unindexed DB queries increase latency and connection pooler expands pool', () => {
+    const baseDb = {
+      id: 'db1', kind: 'database' as const, label: 'DB',
+      config: { engine: 'postgres' as const, cpuCores: 4, memoryMb: 8192, storageGb: 100, diskIops: 3000, networkBandwidthMbps: 1000, maxConnections: 20, avgQueryTimeMs: 20, indexedQueries: true, connectionPooler: false, replicationEnabled: false, shardingEnabled: false, shardCount: 1 },
+      position: { x: 200, y: 0 },
+    };
+    const mkScenario = (indexedQueries: boolean, connectionPooler: boolean) => ({
+      ...blankSandboxScenario,
+      initialTopology: {
+        schemaVersion: 2,
+        nodes: [
+          { id: 'c1', kind: 'client' as const, label: 'Users', config: { concurrentUsers: 1000, requestsPerSecond: 500, payloadSizeKb: 16, burstFactor: 1, readRatio: 0.8 }, position: { x: 0, y: 0 } },
+          { ...baseDb, config: { ...baseDb.config, indexedQueries, connectionPooler } },
+        ],
+        edges: [{ id: 'e1', fromId: 'c1', toId: 'db1' }],
+      },
+    });
+
+    const indexedEngine = new SimulationEngine(mkScenario(true, false));
+    runTicks(indexedEngine, 10, 100);
+    const indexedLat = indexedEngine.snapshot('running').metrics['db1']!.avgLatencyMs;
+
+    const unindexedEngine = new SimulationEngine(mkScenario(false, false));
+    runTicks(unindexedEngine, 10, 100);
+    const unindexedLat = unindexedEngine.snapshot('running').metrics['db1']!.avgLatencyMs;
+    expect(unindexedLat).toBeGreaterThan(indexedLat * 3);
+
+    const pooledEngine = new SimulationEngine(mkScenario(true, true));
+    runTicks(pooledEngine, 10, 100);
+    expect(pooledEngine.snapshot('running').metrics['db1']!.saturation)
+      .toBeLessThan(indexedEngine.snapshot('running').metrics['db1']!.saturation);
+  });
+
+  it('computes end-to-end request traces in snapshot', () => {
+    const preset = SANDBOX_PRESETS.find(p => p.id === 'simple-app-db')!;
+    const engine = new SimulationEngine({ ...blankSandboxScenario, initialTopology: preset.topology });
+    runTicks(engine, 10, 100);
+    const snap = engine.snapshot('running');
+    expect(snap.traces).toBeDefined();
+    expect(snap.traces!.length).toBeGreaterThan(0);
+    const t = snap.traces![0]!;
+    expect(t.hops.length).toBe(3); // Users -> App Server -> Database
+    expect(t.totalLatencyMs).toBeGreaterThan(0);
+    expect(t.p95LatencyMs).toBeGreaterThanOrEqual(t.totalLatencyMs);
+    expect(t.successRate).toBeGreaterThan(0.9);
+  });
+
+  it('prevents invalid HLD connections such as Users -> Database directly', () => {
+    const client = { id: 'c1', kind: 'client' as const, label: 'Users', config: { requestsPerSecond: 100, burstFactor: 1, readRatio: 0.8 }, position: { x: 0, y: 0 } };
+    const app = { id: 's1', kind: 'service' as const, label: 'App Server', config: { replicas: 1, cpuCores: 2, memoryMb: 1024, maxRequestsPerSecond: 500, avgServiceTimeMs: 40, maxConcurrentRequests: 200 }, position: { x: 100, y: 0 } };
+    const db = { id: 'd1', kind: 'database' as const, label: 'Database', config: { engine: 'postgres' as const, maxConnections: 100, avgQueryTimeMs: 20, replicationEnabled: false, shardingEnabled: false, shardCount: 1 }, position: { x: 200, y: 0 } };
+
+    const directDb = validateConnection(client, db, []);
+    expect(directDb.allowed).toBe(false);
+    expect(directDb.reason).toContain('Database');
+
+    const appToDb = validateConnection(app, db, []);
+    expect(appToDb.allowed).toBe(true);
+
+    const dbToClient = validateConnection(db, client, []);
+    expect(dbToClient.allowed).toBe(false);
+  });
+
+  it('architectureAdvisor flags multiple App Servers without a Load Balancer', () => {
+    const tips = analyzeTopology({
+      schemaVersion: 2,
+      nodes: [
+        { id: 'c1', kind: 'client', label: 'Users', config: { requestsPerSecond: 200, burstFactor: 1, readRatio: 0.8 }, position: { x: 0, y: 0 } },
+        { id: 's1', kind: 'service', label: 'App 1', config: { replicas: 1, cpuCores: 2, memoryMb: 1024, maxRequestsPerSecond: 500, avgServiceTimeMs: 40, maxConcurrentRequests: 200 }, position: { x: 100, y: 0 } },
+        { id: 's2', kind: 'service', label: 'App 2', config: { replicas: 1, cpuCores: 2, memoryMb: 1024, maxRequestsPerSecond: 500, avgServiceTimeMs: 40, maxConcurrentRequests: 200 }, position: { x: 100, y: 100 } },
+      ],
+      edges: [
+        { id: 'e1', fromId: 'c1', toId: 's1' },
+        { id: 'e2', fromId: 'c1', toId: 's2' },
+      ],
+    });
+    expect(tips.some(t => t.id.startsWith('no-lb-'))).toBe(true);
   });
 });

@@ -16,4 +16,14 @@
 ## Additions
 Daily session and ordered item tables snapshot question/options/key/explanation privately, with a unique student/date constraint. No question foreign keys: deleted content cannot destroy historical review. A small pool-policy table explicitly opts existing pools into general diagnostics or introductory diagnostics; no pools are implicitly general CS diagnostics. Default is opt-out.
 
+## Enrolled-course starter option
+
+New learners can choose **Quiz from enrolled courses** before preparing a quiz or after an empty daily session. No prior test or introductory pool-policy flag is required for this explicit option.
+
+- `POST /api/v1/daily-quiz/today?enrolledEasy=true` selects active, valid EASY questions mapped unambiguously to BEGINNER topics in the authenticated learner's enrolled courses.
+- Default daily generation and general-diagnostic opt-in rules are unchanged. Unenrolled courses are never included in starter practice.
+- An empty, unstarted GENERATED session can be populated in place. Nonempty, started, and completed sessions are preserved; repeated requests cannot reset answers.
+- Enrollment and starter practice do not create lesson completion, synthetic test results, or mastery claims. Existing answer validation, feedback, and completion behavior apply.
+- If no suitable questions exist, the page explains why and links to course exploration.
+
 Implementation/release details and executed validation are recorded below as work progresses.

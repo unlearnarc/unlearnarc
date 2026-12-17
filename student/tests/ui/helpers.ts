@@ -5,8 +5,9 @@ import { type Page, type APIRequestContext, expect } from '@playwright/test';
  *
  * AUTH STRATEGY
  * -------------
- * The student app authenticates via Google OAuth2, which we can't drive in a
- * headless test. But the frontend stores its session entirely in localStorage
+ * The student app signs in through the Combine IAM, which we can't drive in a
+ * headless test. This suite needs the backend started with ADMIN_STATIC_LOGIN_ENABLED=true
+ * (the built-in admin login is off by default). But the frontend stores its session entirely in localStorage
  * (`ua_user_token`, `ua_user`) and AuthContext treats "has token" as logged-in.
  * We therefore mint a REAL JWT from the backend admin login endpoint
  * (/api/v1/auth/login) and inject it into localStorage before the app boots.

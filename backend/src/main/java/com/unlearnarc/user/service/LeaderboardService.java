@@ -76,6 +76,7 @@ public class LeaderboardService {
         long points = user.getPoints() == null ? 0 : user.getPoints();
         int current = Boolean.TRUE.equals(user.getIsActive()) && points > 0
                 ? (int) (userRepo.countWithMorePoints(points) + 1) : 0;
+        if (Boolean.TRUE.equals(user.getFocusOwnProgress())) return new RankChange(null, current, false);
         Integer previous = user.getLastSeenRank();
         user.setLastSeenRank(current);
         userRepo.save(user);

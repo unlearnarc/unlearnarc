@@ -86,6 +86,24 @@ public class JwtTokenProvider {
                 .compact();
     }
 
+    // ── Admin signed in through the Combine IAM: a short session, never refreshed ─
+    public String generateIamAdminToken(String email, long ttlMs) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(email)
+                .claim("role", "ADMIN")
+                .claim("via", "iam")
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusMillis(ttlMs)))
+                .signWith(signingKey())
+                .compact();
+    }
+
+    /** True for administrator sessions that came from the Combine IAM rather than the built-in login. */
+    public boolean isIamAdmin(String token) {
+        return "iam".equals(parseClaims(token).get("via"));
+    }
+
     // ── extract subject (email) from token ────────────────────────────────────
     public String getEmailFromToken(String token) {
         return parseClaims(token).getSubject();

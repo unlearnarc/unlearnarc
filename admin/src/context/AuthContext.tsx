@@ -1,13 +1,14 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { authAPI } from '../api/endpoints';
 import toast from 'react-hot-toast';
+// import { combineLogout, VIA_COMBINE_KEY } from '../auth/combine';
 
 interface AuthContextType {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  /** Accept an admin session obtained by signing in with Combine. */
+  acceptSession: (accessToken: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -23,33 +24,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     else localStorage.removeItem('ua_token');
   }, [token]);
 
-  const login = async (email: string, password: string) => {
-    setIsLoading(true);
-    try {
-      const res = await authAPI.login(email, password);
-      const { accessToken } = res.data.data;
-      setToken(accessToken);
-      toast.success('Welcome back, Admin! 🎉');
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
-        'Login failed';
-      toast.error(msg);
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
+  const acceptSession = (accessToken: string) => {
+    setToken(accessToken);
+    toast.success('Welcome back, Admin!');
   };
 
   const logout = () => {
+    // const viaCombine = localStorage.getItem(VIA_COMBINE_KEY);
     setToken(null);
     localStorage.clear();
     toast.success('Logged out');
+    // // A Combine sign-in also has an IAM session; end it so the next visit asks again.
+    // if (viaCombine) void combineLogout().catch(() => {});
   };
 
   return (
     <AuthContext.Provider
-      value={{ token, isAuthenticated: !!token, isLoading, login, logout }}
+      value={{ token, isAuthenticated: !!token, isLoading, logout, acceptSession }}
     >
       {children}
     </AuthContext.Provider>

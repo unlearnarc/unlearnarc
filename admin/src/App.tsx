@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext';
 import { ProtectedRoute } from './router/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
 import { LoginPage } from './pages/LoginPage';
+// import { CombineCallbackPage } from './pages/CombineCallbackPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DomainsPage } from './pages/DomainsPage';
 import { SkillsPage } from './pages/SkillsPage';
@@ -34,6 +35,7 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            {/* <Route path="/auth/combine" element={<CombineCallbackPage />} /> */}
 
             <Route element={<ProtectedRoute />}>
               <Route element={<AppLayout />}>

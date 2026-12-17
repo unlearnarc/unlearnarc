@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, ChevronLeft, ChevronRight, Settings2, RefreshCw, Check } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Settings2, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import { Spinner } from '../components/ui/Spinner';
-import { NoteReader } from '../components/notes/NoteReader';
-import { studyPlanAPI, type StudyPreferences, type StudyCatalog, type StudyTask } from '../api/studyPlan';
+import { StudyCalendar } from './StudyCalendar';
+import { studyPlanAPI, type StudyPreferences, type StudyCatalog } from '../api/studyPlan';
 import './study-plan.css';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -66,11 +66,16 @@ export function StudyPlanPage() {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [week, setWeek] = useState<string>();
-  const [noteId, setNoteId] = useState<string | null>(null);
   const queryKey = ['study-plan', user?.id, week];
   const dashboard = useQuery({ queryKey, queryFn: () => studyPlanAPI.dashboard(week) });
   const catalog = useQuery({ queryKey: ['study-plan-catalog'], queryFn: studyPlanAPI.catalog });
   const data = dashboard.data;
+  const start = week ?? (data ? monday(data.today) : undefined);
+  const calendar = useQuery({
+    queryKey: ['study-plan', user?.id, 'calendar', start],
+    queryFn: () => Promise.all([7, 14, 21].map(days => studyPlanAPI.dashboard(shift(start!, days)))),
+    enabled: !!start && !!data?.generationVersion,
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ['study-plan', user?.id] });
   const save = useMutation({ mutationFn: async (p: StudyPreferences) => {
     await studyPlanAPI.save(p, !!data?.generationVersion);
@@ -81,32 +86,22 @@ export function StudyPlanPage() {
   const busy = save.isPending || generate.isPending || complete.isPending;
   if (dashboard.isLoading || catalog.isLoading) return <div className="py-24 flex justify-center" aria-label="Loading study plan"><Spinner /></div>;
   if (dashboard.isError || catalog.isError || !data || !catalog.data) return <section className="ua-card study-section"><h1>Study Plan</h1><p role="alert">Unable to load your study plan. Your saved progress has not changed.</p><button className="ua-btn ua-btn--secondary" onClick={() => { void dashboard.refetch(); void catalog.refetch(); }}>Try again</button></section>;
-  const start = week ?? monday(data.today);
   const savePreferences = (p: StudyPreferences) => {
     if (data.generationVersion > 0 && !window.confirm('Update preferences and reschedule incomplete tasks? Completed tasks, revision history and quiz results will be kept.')) return;
     save.mutate(p);
   };
-  function taskList(list: StudyTask[], empty: string, showDate = false) {
-    return list.length ? <ul className="study-task-list">{list.map(task => <li key={task.id} className={task.completedAt ? 'study-task is-complete' : 'study-task'}>
-      <div className="study-task-copy"><div className="study-task-meta"><span>{task.taskType}{task.revisionInterval > 0 ? ` · Day ${task.revisionInterval}` : ''}</span><span>{task.estimatedMinutes} min</span>{showDate && <time dateTime={task.scheduledDate}>{dateLabel(task.scheduledDate)}</time>}</div>
-        <h3>{task.title}</h3><p>{task.courseName}</p><p>{task.activity}</p>
-        {!task.available && <p className="text-danger">This lesson is no longer available. Edit preferences to refresh your plan.</p>}</div>
-      <div className="study-actions">{task.available && (task.noteId && task.taskType !== 'Test' ? <button className="ua-btn ua-btn--secondary ua-btn--sm" onClick={() => setNoteId(task.noteId!)}>Start activity</button> : task.href && <Link className="ua-btn ua-btn--secondary ua-btn--sm" to={task.href}>Start activity</Link>)}
-        {task.completedAt ? <span className="study-done"><Check size={16} aria-hidden="true" /> Completed</span> : <button className="ua-btn ua-btn--primary ua-btn--sm" disabled={busy || !task.available || task.scheduledDate > data!.today} onClick={() => complete.mutate(task.id)} aria-label={`Complete ${task.taskType.toLowerCase()}: ${task.title}`}>Mark complete</button>}</div>
-    </li>)}</ul> : <p className="study-empty">{empty}</p>;
-  }
   return <div className="study-plan">
     <header className="study-header"><div><h1><CalendarDays size={26} aria-hidden="true" /> Study Plan</h1><p>{user?.name ? `${user.name}, make room for steady progress.` : 'Make room for steady progress.'} Learn, recall, practice, repeat.</p></div>
       {!!data.generationVersion && !editing && <div className="study-actions"><button className="ua-btn ua-btn--secondary" onClick={() => setEditing(true)} disabled={busy}><Settings2 size={16} />Edit Preferences</button><button className="ua-btn ua-btn--secondary" disabled={busy} onClick={() => { if (window.confirm('Reschedule incomplete learning and revision tasks from today? All completed history and quiz results will be kept.')) generate.mutate(); }}><RefreshCw size={16} />Regenerate</button></div>}</header>
     {editing || !data.generationVersion ? <Setup catalog={catalog.data} initial={data.preferences} busy={busy} onSave={savePreferences} onCancel={data.generationVersion ? () => setEditing(false) : undefined} /> : <>
       <div className="study-summary">{[[data.summary.completed, 'Tasks completed'], [data.summary.remaining, 'Tasks remaining'], [`${data.summary.revisionCompletionRate}%`, 'Revisions completed'], [data.summary.activeTopics, 'Topics in your plan']].map(([value, label]) => <div className="ua-card" key={label}><strong>{value}</strong><span>{label}</span></div>)}</div>
       {!data.summary.remaining && <section className="ua-card study-section"><h2>{data.summary.completed ? 'You have completed your plan!' : 'No lessons ready to schedule'}</h2><p>{data.summary.completed ? 'Your completed learning and revision history is saved. Add more courses when you are ready.' : 'Matching courses may have no published lessons, or you may already have mastered their topics. Choose other interests or courses.'}</p><button className="ua-btn ua-btn--secondary" onClick={() => setEditing(true)}>Choose courses</button></section>}
-      {data.overdueTasks.length > 0 && <section className="ua-card study-section"><h2>Missed tasks</h2><p className="text-text-secondary">Catch up here, or regenerate to spread incomplete tasks across available days. Late learning moves its revisions forward.</p>{taskList(data.overdueTasks, '', true)}</section>}
-      <section className="ua-card study-section"><h2>Today's learning tasks</h2><p className="text-text-secondary">{dateLabel(data.today)} · {data.preferences?.timeZone}</p>{taskList(data.todayTasks, 'No tasks due today. Enjoy your break or check the weekly schedule.')}{data.todayTasks.length > 0 && data.todayTasks.every(t => t.completedAt) && <p className="study-done">All tasks for today are complete.</p>}</section>
-      <section className="ua-card study-section"><div className="study-section-header"><h2>Weekly schedule</h2><div className="study-actions"><button className="ua-btn ua-btn--secondary ua-btn--sm" aria-label="Previous week" disabled={busy} onClick={() => setWeek(shift(start, -7))}><ChevronLeft size={16} /></button><button className="ua-btn ua-btn--secondary ua-btn--sm" onClick={() => setWeek(undefined)}>This week</button><button className="ua-btn ua-btn--secondary ua-btn--sm" aria-label="Next week" disabled={busy} onClick={() => setWeek(shift(start, 7))}><ChevronRight size={16} /></button></div></div>
-        <p>{dateLabel(start)} – {dateLabel(shift(start, 6))}</p><div className="study-week">{DAYS.map((day, i) => { const date = shift(start, i); return <div className="study-day" key={day}><h3>{dateLabel(date)}</h3>{taskList(data.weekTasks.filter(t => t.scheduledDate === date), 'No tasks')}</div>; })}</div></section>
-      <section className="ua-card study-section"><h2>Upcoming revisions</h2>{taskList(data.upcomingRevisions, 'No upcoming revisions. Complete a learning task or add another course.', true)}</section>
+      {data.overdueTasks.length > 0 && <div className="study-notice"><span>{data.overdueTasks.length} missed task{data.overdueTasks.length === 1 ? '' : 's'}. Open an earlier day to catch up, or regenerate to reschedule.</span><button className="ua-btn ua-btn--secondary ua-btn--sm" onClick={() => setWeek(monday(data.overdueTasks[0].scheduledDate))}>View missed days</button></div>}
+      <section className="ua-card study-section"><div className="study-section-header"><h2>Study calendar</h2><div className="study-actions"><button className="ua-btn ua-btn--secondary ua-btn--sm" aria-label="Previous four weeks" disabled={busy} onClick={() => setWeek(shift(start!, -28))}><ChevronLeft size={16} /></button><button className="ua-btn ua-btn--secondary ua-btn--sm" onClick={() => setWeek(undefined)}>Today</button><button className="ua-btn ua-btn--secondary ua-btn--sm" aria-label="Next four weeks" disabled={busy} onClick={() => setWeek(shift(start!, 28))}><ChevronRight size={16} /></button></div></div>
+        <div className="study-calendar-caption"><p>{dateLabel(start!)} – {dateLabel(shift(start!, 27))}</p><span>{data.preferences?.timeZone} · Hover or tap for tasks · Double-click to open</span></div>
+        {calendar.isPending ? <p role="status">Loading four-week schedule…</p> : calendar.isError ? <div role="alert">Unable to load the full calendar. <button className="ua-btn ua-btn--secondary ua-btn--sm" onClick={() => { void calendar.refetch(); }}>Retry calendar</button></div> : <StudyCalendar key={start} start={start!} today={data.today} tasks={[...new Map([...data.weekTasks, ...(calendar.data ?? []).flatMap(d => d.weekTasks)].map(task => [task.id, task])).values()]} busy={busy} onComplete={id => complete.mutate(id)} />}
+        {data.todayTasks.length > 0 && data.todayTasks.every(t => t.completedAt) && <p className="study-done">All tasks for today are complete.</p>}
+      </section>
     </>}
-    {noteId && <NoteReader noteId={noteId} onClose={() => setNoteId(null)} />}
   </div>;
 }

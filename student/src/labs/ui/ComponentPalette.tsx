@@ -18,10 +18,10 @@ import { KIND_ICONS } from './nodeIcons';
 // Groups
 // ─────────────────────────────────────────────────────────────────────────────
 const PALETTE_GROUPS: { group: string; kinds: ComponentKind[] }[] = [
-  { group: 'Traffic',   kinds: ['client'] },
-  { group: 'Edge',      kinds: ['cdn', 'dns', 'load_balancer', 'api_gateway', 'rate_limiter'] },
-  { group: 'Compute',   kinds: ['service', 'worker', 'circuit_breaker'] },
-  { group: 'Data',      kinds: ['database', 'read_replica', 'cache', 'object_storage'] },
+  { group: 'Core HLD',  kinds: ['client', 'service', 'database', 'cache', 'load_balancer'] },
+  { group: 'Edge',      kinds: ['cdn', 'dns', 'api_gateway', 'rate_limiter'] },
+  { group: 'Compute',   kinds: ['worker', 'circuit_breaker'] },
+  { group: 'Data',      kinds: ['read_replica', 'object_storage'] },
   { group: 'Messaging', kinds: ['queue', 'event_stream'] },
   { group: 'Observe',   kinds: ['monitoring'] },
 ];
@@ -32,20 +32,20 @@ const PALETTE_GROUPS: { group: string; kinds: ComponentKind[] }[] = [
 const DEFAULT_CONFIGS: Record<ComponentKind, Record<string, unknown>> = {
   cdn:             { cacheHitRatio: 0.85, edgePops: 5, avgEdgeLatencyMs: 20 },
   dns:             {},
-  load_balancer:   { algorithm: 'round_robin', healthCheckIntervalMs: 5000, maxConnectionsPerBackend: 5000 },
-  api_gateway:     { replicas: 1, cpuCores: 2, memoryMb: 512,  maxRequestsPerSecond: 2000, avgServiceTimeMs: 10,  maxConcurrentRequests: 1000 },
-  service:         { replicas: 1, cpuCores: 2, memoryMb: 1024, maxRequestsPerSecond: 500,  avgServiceTimeMs: 50,  maxConcurrentRequests: 200 },
-  database:        { engine: 'mysql', maxConnections: 100, avgQueryTimeMs: 15, replicationEnabled: false, shardingEnabled: false, shardCount: 1 },
-  read_replica:    { replicationLagMs: 50, maxConnections: 100, avgQueryTimeMs: 10, stalereadsAllowed: true },
-  cache:           { maxSizeBytes: 1073741824, ttlSeconds: 300, evictionPolicy: 'lru', hitRatioTarget: 0.85, warmupSeconds: 30 },
+  load_balancer:   { algorithm: 'round_robin', healthCheckIntervalMs: 5000, maxConnectionsPerBackend: 5000, networkBandwidthMbps: 10000 },
+  api_gateway:     { replicas: 1, cpuCores: 2, memoryMb: 2048, storageGb: 20, networkBandwidthMbps: 2000, maxRequestsPerSecond: 2000, avgServiceTimeMs: 10, maxConcurrentRequests: 1000 },
+  service:         { replicas: 1, cpuCores: 4, memoryMb: 10240, storageGb: 50, networkBandwidthMbps: 1000, maxRequestsPerSecond: 600, avgServiceTimeMs: 40, maxConcurrentRequests: 300 },
+  database:        { engine: 'postgres', cpuCores: 4, memoryMb: 10240, storageGb: 50, diskIops: 3000, networkBandwidthMbps: 1000, maxConnections: 100, avgQueryTimeMs: 20, replicationEnabled: false, shardingEnabled: false, shardCount: 1 },
+  read_replica:    { cpuCores: 4, memoryMb: 8192, storageGb: 50, networkBandwidthMbps: 1000, replicationLagMs: 50, maxConnections: 100, avgQueryTimeMs: 10, stalereadsAllowed: true },
+  cache:           { maxSizeBytes: 4294967296, memoryMb: 4096, cpuCores: 2, networkBandwidthMbps: 2000, maxRequestsPerSecond: 50000, avgLatencyMs: 0.8, ttlSeconds: 300, evictionPolicy: 'lru', hitRatioTarget: 0.85, warmupSeconds: 15 },
   queue:           { maxDepth: 100000, visibilityTimeoutSeconds: 30, maxRetries: 3, deadLetterEnabled: true },
   event_stream:    { partitions: 4, replicationFactor: 2, retentionHours: 168, maxBytesPerPartitionMb: 1024 },
-  worker:          { replicas: 2, cpuCores: 1, memoryMb: 512, maxRequestsPerSecond: 50, avgServiceTimeMs: 200, maxConcurrentRequests: 20 },
+  worker:          { replicas: 2, cpuCores: 2, memoryMb: 2048, storageGb: 20, networkBandwidthMbps: 1000, maxRequestsPerSecond: 100, avgServiceTimeMs: 150, maxConcurrentRequests: 50 },
   rate_limiter:    { requestsPerSecond: 1000, burstCapacity: 2000, algorithm: 'token_bucket' },
   circuit_breaker: { errorThresholdPercent: 50, openDurationMs: 30000, halfOpenMaxRequests: 5 },
   monitoring:      { samplingIntervalMs: 1000, alertThresholds: {} },
   object_storage:  {},
-  client:          { requestsPerSecond: 100, burstFactor: 1, readRatio: 0.8 },
+  client:          { concurrentUsers: 1000, requestsPerSecond: 500, payloadSizeKb: 32, burstFactor: 1, readRatio: 0.8 },
 };
 
 let _seq = 0;
@@ -188,11 +188,11 @@ export const ComponentPalette: React.FC<ComponentPaletteProps> = ({
     <aside
       aria-label="Component palette"
       style={{
-        width: 200, minWidth: 188, flexShrink: 0,
+        width: '100%', height: '100%', minHeight: 0, flex: 1,
         background: 'var(--ua-surface)',
         borderRight: '1px solid var(--ua-border)',
         display: 'flex', flexDirection: 'column',
-        overflowY: 'auto',
+        overflow: 'hidden',
       }}
     >
       {/* Header */}
@@ -243,7 +243,7 @@ export const ComponentPalette: React.FC<ComponentPaletteProps> = ({
       </div>
 
       {/* Groups */}
-      <div style={{ flex: 1, padding: '2px 6px 16px', overflowY: 'auto' }}>
+      <div style={{ flex: 1, minHeight: 0, padding: '2px 6px 16px', overflowY: 'auto' }}>
         {groups.map(({ group, kinds }) => {
           if (!kinds.length) return null;
           return (

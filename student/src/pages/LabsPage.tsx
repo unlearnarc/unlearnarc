@@ -15,9 +15,10 @@
 import React, { useState } from 'react';
 import {
   Network, ArrowLeft, FlaskConical, Gauge, Database,
-  Zap, MessageSquare, GitBranch, Radio, Activity,
+  Zap, MessageSquare, GitBranch, Radio, Activity, Compass, Layers,
 } from 'lucide-react';
 import { LabWorkspace } from '../labs/ui/LabWorkspace';
+import { blankSandboxScenario, SANDBOX_PRESETS } from '../labs/scenarios/blankSandbox';
 import { trafficSurgeScenario }        from '../labs/scenarios/trafficSurge';
 import { loadTestingScenario }          from '../labs/scenarios/loadTesting';
 import { databaseScalingScenario }      from '../labs/scenarios/databaseScaling';
@@ -330,7 +331,7 @@ export const LabsPage: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto animate-fade-in">
       {/* Header */}
-      <header className="flex items-start gap-4 mb-8">
+      <header className="flex items-start gap-4 mb-6">
         <div
           className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
           style={{ background: 'var(--ua-primary-50)' }}
@@ -338,17 +339,79 @@ export const LabsPage: React.FC = () => {
           <FlaskConical size={24} style={{ color: 'var(--ua-primary-500)' }} />
         </div>
         <div>
-          <h1 className="text-2xl font-bold text-text-primary">CS Lab</h1>
+          <h1 className="text-2xl font-bold text-text-primary">HLD System Design Lab</h1>
+          <p className="text-xs text-text-muted mt-1">
+            Build architectures on a blank canvas, configure RAM, Storage, CPU &amp; Internet Speed, then stress-test with live user load to see what breaks first.
+          </p>
         </div>
       </header>
 
-
+      {/* Primary Hero: Blank Studio */}
+      <section
+        aria-label="Open HLD Studio"
+        className="rounded-2xl p-6 mb-8 flex flex-col md:flex-row md:items-center gap-5"
+        style={{
+          background: 'linear-gradient(135deg, rgba(99,102,241,0.10) 0%, rgba(14,165,233,0.08) 100%)',
+          border: '1.5px solid rgba(99,102,241,0.35)',
+        }}
+      >
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1.5">
+            <span
+              className="text-xs px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider"
+              style={{ background: '#6366F1', color: '#fff' }}
+            >
+              Open Sandbox
+            </span>
+            <span className="text-xs font-medium" style={{ color: 'var(--ua-text-muted)' }}>
+              AutoCAD-style HLD Designer
+            </span>
+          </div>
+          <h2 className="text-lg font-bold" style={{ color: 'var(--ua-text-primary)' }}>
+            HLD Blank Studio
+          </h2>
+          <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--ua-text-secondary)' }}>
+            Start from a completely blank space. Place <strong>Users/Load</strong>, <strong>App Server</strong>, <strong>Database</strong>, and <strong>Redis</strong> — tune exact hardware specs (e.g. 10 GB RAM, 50 GB Storage, 1 Gbps Network) — then ramp up users to watch CPU, RAM, Network, Storage, or DB connections saturate and break.
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5 shrink-0">
+          <button
+            onClick={() => setActiveScenario(blankSandboxScenario)}
+            className="flex items-center justify-center gap-2 text-xs px-5 py-2.5 rounded-xl font-semibold transition cursor-pointer"
+            style={{
+              background: '#6366F1',
+              color: '#fff',
+              boxShadow: '0 4px 14px rgba(99,102,241,0.35)',
+            }}
+          >
+            <Compass size={14} />
+            Open Blank Canvas →
+          </button>
+          <button
+            onClick={() =>
+              setActiveScenario({
+                ...blankSandboxScenario,
+                initialTopology: SANDBOX_PRESETS[1].topology,
+              })
+            }
+            className="flex items-center justify-center gap-2 text-xs px-4 py-2.5 rounded-xl font-semibold transition cursor-pointer"
+            style={{
+              background: 'var(--ua-surface)',
+              color: 'var(--ua-text-primary)',
+              border: '1.5px solid var(--ua-border)',
+            }}
+          >
+            <Layers size={14} />
+            Start with App + DB
+          </button>
+        </div>
+      </section>
 
       {/* Scenario catalog */}
       <section aria-labelledby="catalog-heading">
         <div className="flex items-center justify-between mb-4">
           <h2 id="catalog-heading" className="text-base font-semibold text-text-primary">
-            Available Labs
+            Guided Scenarios &amp; Case Studies
           </h2>
           <span className="text-xs" style={{ color: 'var(--ua-text-muted)' }}>
             {CATALOG.filter(e => e.available).length} of {CATALOG.length} available

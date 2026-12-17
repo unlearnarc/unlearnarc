@@ -9,7 +9,7 @@ import {
   BookOpen, LayoutDashboard, GraduationCap, Globe, LogOut,
   Workflow, MessageSquareText, PanelLeftClose, PanelLeftOpen, X, Trophy,
   Medal, Map, Clapperboard, FlaskConical,
-  Moon, Sun, CalendarDays,
+  Moon, Sun, CalendarDays, Users, ShieldCheck, Sparkles,
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -25,6 +25,7 @@ const NAV_LINKS = [
   { to: '/explore',               icon: Globe,             labelKey: 'nav.explore'    },
   { to: '/my-courses',            icon: BookOpen,          labelKey: 'nav.myCourses'  },
   { to: '/study-plan',            icon: CalendarDays,      labelKey: 'nav.studyPlan' },
+  { to: '/workspace',             icon: Sparkles,          labelKey: 'nav.workspace' },
   { to: '/daily-quiz',            icon: GraduationCap,     labelKey: 'nav.dailyQuiz' },
   { to: '/tests',                 icon: GraduationCap,     labelKey: 'nav.tests'      },
   { to: '/contests',              icon: Trophy,            labelKey: 'nav.contests'   },
@@ -34,6 +35,7 @@ const NAV_LINKS = [
   { to: '/animations',            icon: Clapperboard,      labelKey: 'nav.animations' },
   { to: '/interview-experiences', icon: MessageSquareText, labelKey: 'nav.interviews' },
   { to: '/labs',                  icon: FlaskConical,       labelKey: 'nav.labs'       },
+  { to: '/collaborate',           icon: Users,              labelKey: 'nav.collaborate' },
 ] as const;
 
 interface AppSidebarProps {
@@ -49,6 +51,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   collapsed, onToggleCollapse, mobileOpen, onCloseMobile,
 }) => {
   const { user, isAuthenticated, loginWithGoogle, logout } = useAuth();
+  // const { user, isAuthenticated, loginWithCombine, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -122,8 +125,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {/* Nav */}
         {isAuthenticated ? (
           <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-            {NAV_LINKS.map(({ to, icon: Icon, labelKey }) => {
-              const label = t(labelKey, { defaultValue: labelKey === 'nav.studyPlan' ? 'Study Plan' : labelKey === 'nav.dailyQuiz' ? 'Daily Quiz' : labelKey });
+            {NAV_LINKS.filter(link => link.to !== '/leaderboard' || user?.focusOwnProgress !== true).map(({ to, icon: Icon, labelKey }) => {
+              const label = t(labelKey, { defaultValue: labelKey === 'nav.collaborate' ? 'Collaborate' : labelKey === 'nav.studyPlan' ? 'Study Plan' : labelKey === 'nav.dailyQuiz' ? 'Daily Quiz' : labelKey });
               return (
                 <NavLink
                   key={to}
@@ -217,17 +220,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <button
               onClick={loginWithGoogle}
               className={clsx('btn-primary w-full text-sm py-2', collapsed && 'lg:px-0')}
-              title={collapsed ? t('sidebar.continueWithGoogle') : undefined}
+              title={collapsed ? t('sidebar.continueWithGoogle', 'Continue with Google') : undefined}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0">
-                <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-                <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-                <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
-                <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
-              </svg>
-              {!collapsed && t('sidebar.continueWithGoogle')}
+              <ShieldCheck size={16} className="shrink-0" aria-hidden="true" />
+              {!collapsed && t('sidebar.continueWithGoogle', 'Continue with Google')}
             </button>
           )}
+          {/* Combine sign-in paused:
+          <button
+            onClick={() => { void loginWithCombine().catch(() => {}); }}
+            className={clsx('btn-primary w-full text-sm py-2', collapsed && 'lg:px-0')}
+            title={collapsed ? t('sidebar.continueWithCombine') : undefined}
+          >
+            <ShieldCheck size={16} className="shrink-0" aria-hidden="true" />
+            {!collapsed && t('sidebar.continueWithCombine')}
+          </button>
+          */}
         </div>
       </aside>
     </>

@@ -173,6 +173,9 @@ public class StudyPlanService {
         if (task.getCompletedAt() != null) return;
         if (task.getScheduledDate().isAfter(today(p))) throw new IllegalStateException("This task is scheduled for a future day");
         if (task.getTopic() == null || task.getCourse() == null || !hasContent(task.getTopic())) throw new IllegalStateException("This lesson is no longer available. Edit your preferences to refresh the plan.");
+        if (task.getTaskType().equals("Test") && progress.forCourse(p.getUser().getId(), task.getCourse().getId()).topics().stream()
+                .noneMatch(t -> t.topicId().equals(task.getTopicKey()) && t.completed()))
+            throw new IllegalStateException("Score above 60% on this topic's quiz before completing the test task");
         List<StudyTask> topicTasks = all(p).stream().filter(t -> t.getTopicKey().equals(task.getTopicKey())).toList();
         if (topicTasks.stream().anyMatch(t -> t.getRevisionInterval() < task.getRevisionInterval() && t.getCompletedAt() == null))
             throw new IllegalStateException("Complete the earlier learning or revision task first");
@@ -194,7 +197,10 @@ public class StudyPlanService {
         LocalDate today = today(p), start = weekStart == null ? today.with(java.time.DayOfWeek.MONDAY) : weekStart;
         List<StudyTask> all = all(p);
         List<Note> published = notes.findAll().stream().filter(n -> Boolean.TRUE.equals(n.getIsPublished())).sorted(Comparator.comparing(Note::getNoteOrder).thenComparing(Note::getId)).toList();
-        List<TaskView> views = all.stream().map(t -> view(t, published)).toList();
+        Set<String> courseIds = all.stream().filter(t -> t.getCourse() != null).map(t -> t.getCourse().getId()).collect(Collectors.toSet());
+        Map<String, com.unlearnarc.enrollment.dto.CourseProgressResponse.TopicProgress> topicProgress = new HashMap<>();
+        progress.forCourses(p.getUser().getId(), courseIds).values().forEach(c -> c.topics().forEach(t -> topicProgress.put(t.topicId(), t)));
+        List<TaskView> views = all.stream().map(t -> view(t, published, topicProgress.get(t.getTopicKey()))).toList();
         long done = all.stream().filter(t -> t.getCompletedAt() != null).count();
         long revisions = all.stream().filter(t -> t.getRevisionInterval() > 0).count();
         long revised = all.stream().filter(t -> t.getRevisionInterval() > 0 && t.getCompletedAt() != null).count();
@@ -206,12 +212,14 @@ public class StudyPlanService {
             views.stream().filter(t -> t.revisionInterval() > 0 && t.completedAt() == null && t.scheduledDate().isAfter(today)).limit(20).toList(),
             new Summary(done, all.size()-done, revisions == 0 ? 0 : (int)Math.round(revised*100.0/revisions), active));
     }
-    private TaskView view(StudyTask t, List<Note> published) {
+    private TaskView view(StudyTask t, List<Note> published,
+            com.unlearnarc.enrollment.dto.CourseProgressResponse.TopicProgress status) {
         boolean available = t.getTopic() != null && t.getCourse() != null && hasContent(t.getTopic());
         String noteId = published.stream().filter(n -> t.getTopicKey().equals(n.getTopicId())).map(Note::getId).findFirst().orElse(null);
         String href = !available ? null : t.getTaskType().equals("Test") ? "/tests?scope=TOPIC&entityId=" + t.getTopicKey() + "&courseId=" + t.getCourse().getId()
             : "/courses/" + t.getCourse().getId() + "?topic=" + t.getTopicKey();
         return new TaskView(t.getId(), t.getTopicKey(), t.getTitle(), t.getCourseName(), t.getTaskType(), t.getActivity(),
-            t.getScheduledDate(), t.getOriginalLearningDate(), t.getRevisionInterval(), t.getEstimatedMinutes(), t.getCompletedAt(), available, href, noteId);
+            t.getScheduledDate(), t.getOriginalLearningDate(), t.getRevisionInterval(), t.getEstimatedMinutes(), t.getCompletedAt(), available, href, noteId,
+            status != null && status.completed(), status == null ? null : status.bestScore());
     }
 }

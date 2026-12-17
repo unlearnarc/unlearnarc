@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
+import { Users, Bell, Plus } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { skillAPI } from '../api/endpoints';
+import { collaborationAPI as api, type Person, type SkillOption, type CollaborationProfile } from '../api/collaboration';
+import './collaboration.css';
+
+const errorMessage = (error: unknown) => (error as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Could not complete this action. Please try again.';
+const label = (value: string) => value.toLowerCase().replace(/_/g, ' ');
+function PersonLink({ person }: { person: Person }) {
+  return person.profileToken ? <Link className="collab-link" to={`/p/${encodeURIComponent(person.profileToken)}`}>{person.name}</Link> : <span>{person.name}</span>;
+}
+function QueryState({ loading, error, retry }: { loading: boolean; error: boolean; retry: () => void }) {
+  return loading ? <p role="status">Loading collaboration…</p> : error ? <div role="alert"><p>Unable to load this page. Your saved work has not changed.</p><button className="ua-btn ua-btn--secondary" onClick={retry}>Try again</button></div> : null;
+}
+function Pager({ page, last, change }: { page: number; last: boolean; change: (n: number) => void }) {
+  return <div className="collab-actions"><button className="ua-btn ua-btn--secondary" disabled={page === 0} onClick={() => change(page - 1)}>Previous</button><span>Page {page + 1}</span><button className="ua-btn ua-btn--secondary" disabled={last} onClick={() => change(page + 1)}>Next</button></div>;
+}
+function useSkills() {
+  return useQuery({ queryKey: ['collaboration-skills'], queryFn: async (): Promise<SkillOption[]> => (await skillAPI.getAll()).data.data });
+}
+function SkillPicker({ skills, value, onChange, max }: { skills: SkillOption[]; value: string[]; onChange: (ids: string[]) => void; max: number }) {
+  const [search, setSearch] = useState('');
+  return <fieldset><legend>Skills ({value.length}/{max})</legend><input className="ua-input" aria-label="Search skills" placeholder="Search existing skills" value={search} onChange={e => setSearch(e.target.value)} /><div className="collab-skills-picker">{skills.filter(s => `${s.name} ${s.level}`.toLowerCase().includes(search.toLowerCase())).map(s => <label key={s.id}><input type="checkbox" checked={value.includes(s.id)} disabled={!value.includes(s.id) && value.length >= max} onChange={() => onChange(value.includes(s.id) ? value.filter(id => id !== s.id) : [...value, s.id])} /><span>{s.name} <small>· {label(s.level)}</small></span></label>)}</div>{!skills.length && <p>No skills are available in the catalog yet.</p>}</fieldset>;
+}
+function useAction<T>(fn: (input: T) => Promise<unknown>, success: string, done?: () => void) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['collaborate'] }); toast.success(success); done?.(); }, onError: e => toast.error(errorMessage(e)) });
+}
+export function CollaborationLayout() {
+  const { user } = useAuth();
+  const unread = useQuery({ queryKey: ['collaborate', user?.id, 'unread'], queryFn: api.unread, refetchInterval: 30_000 });
+  return <div className="collaborate"><header className="collab-header"><div><h1><Users aria-hidden="true" /> Collaborate</h1><p>Turn an idea into a shared learning experience, a portfolio project, or a startup.</p></div><Link className="ua-btn ua-btn--primary" to="/collaborate/new"><Plus size={16} aria-hidden="true" /> Post an idea</Link></header><nav className="collab-nav" aria-label="Collaboration"><NavLink to="/collaborate" end>Discover ideas</NavLink><NavLink to="/collaborate/projects">My projects</NavLink><NavLink to="/collaborate/skills">My skills & availability</NavLink><NavLink to="/collaborate/notifications"><Bell size={15} aria-hidden="true" /> Notifications{unread.data ? ` (${unread.data})` : ''}</NavLink></nav><Outlet /></div>;
+}
+export function CollaborationIdeasPage({ mine = false }: { mine?: boolean }) {
+  const { user } = useAuth();
+  const [status, setStatus] = useState(mine ? '' : 'OPEN'); const [skill, setSkill] = useState(''); const [page, setPage] = useState(0);
+  const skills = useSkills();
+  const ideas = useQuery({ queryKey: ['collaborate', user?.id, 'ideas', mine, status, skill, page], queryFn: () => api.ideas({ mine, status, skill, page }) });
+  return <section><h2>{mine ? 'Projects you own or have joined' : 'Find your next team'}</h2><div className="collab-filters"><label>Status<select className="ua-select" value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}><option value="">All statuses</option>{['OPEN', 'BUILDING', 'COMPLETED', 'CLOSED'].map(s => <option key={s} value={s}>{label(s)}</option>)}</select></label><label>Required skill<select className="ua-select" value={skill} onChange={e => { setSkill(e.target.value); setPage(0); }}><option value="">All skills</option>{skills.data?.map(s => <option key={s.id} value={s.id}>{s.name} · {label(s.level)}</option>)}</select></label></div><QueryState loading={ideas.isLoading} error={ideas.isError} retry={() => void ideas.refetch()} />{ideas.data && <>{!ideas.data.content.length && <div className="collab-card"><p>{mine ? 'Your team projects will appear here after you post an idea or your join request is accepted.' : 'No ideas match these filters. Try another skill or share your own idea.'}</p></div>}<div className="collab-grid">{ideas.data.content.map(i => <article className="collab-card" key={i.id}><div className="collab-tags"><span>{label(i.status)}</span><span>{label(i.goal)}</span></div><h3><Link to={`/collaborate/ideas/${i.id}`}>{i.title}</Link></h3><p className="collab-summary">{i.description}</p><div className="collab-tags">{i.skills.map(s => <span key={s.id}>{s.name} · {label(s.level)}</span>)}</div><p className="text-sm">By <PersonLink person={i.owner} /></p><Link className="collab-link" to={`/collaborate/ideas/${i.id}`}>Explore idea →</Link></article>)}</div><Pager page={page} last={ideas.data.last} change={setPage} /></>}</section>;
+}
+function ProfileForm({ initial, skills }: { initial: CollaborationProfile; skills: SkillOption[] }) {
+  const [p, setP] = useState(initial);
+  const save = useAction(api.saveProfile, 'Collaboration preferences saved');
+  return <form className="collab-card collab-form" onSubmit={e => { e.preventDefault(); save.mutate(p); }}><h2>Your skills & availability</h2><p>Choose the skills you can contribute. These reuse the UnlearnArc skill catalog; they are self-declared, not verified qualifications. You receive one notification when a new idea needs any of your selected skills.</p><fieldset disabled={save.isPending}><label className="collab-check"><input type="checkbox" checked={p.available} onChange={e => setP({ ...p, available: e.target.checked })} />Notify me about ideas matching my skills</label><SkillPicker skills={skills} value={p.skillIds} max={30} onChange={skillIds => setP({ ...p, skillIds })} /></fieldset><p>Turning matching off stops future skill-match notifications. It does not remove existing notifications or team memberships. Public profile links remain controlled by <Link className="collab-link" to="/profile">your existing profile-sharing setting</Link>.</p><button className="ua-btn ua-btn--primary" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save collaboration preferences'}</button></form>;
+}
+export function CollaborationSkillsPage() {
+  const { user } = useAuth(); const skills = useSkills();
+  const profile = useQuery({ queryKey: ['collaborate', user?.id, 'profile'], queryFn: api.profile });
+  if (!profile.data || !skills.data) return <QueryState loading={profile.isLoading || skills.isLoading} error={profile.isError || skills.isError} retry={() => { void profile.refetch(); void skills.refetch(); }} />;
+  return <ProfileForm key={user?.id} initial={profile.data} skills={skills.data} />;
+}
+export function CollaborationNewPage() {
+  const skills = useSkills(); const navigate = useNavigate();
+  const [input, setInput] = useState({ title: '', description: '', goal: 'LEARNING', skillIds: [] as string[] });
+  const create = useMutation({ mutationFn: api.create, onSuccess: i => { toast.success('Idea posted. Matching students have been notified.'); navigate(`/collaborate/ideas/${i.id}`); }, onError: e => toast.error(errorMessage(e)) });
+  if (!skills.data) return <QueryState loading={skills.isLoading} error={skills.isError} retry={() => void skills.refetch()} />;
+  return <form className="collab-card collab-form" onSubmit={e => { e.preventDefault(); create.mutate(input); }}><h2>Share your idea</h2><p>Describe the problem, what you want to build, and how teammates can contribute. Don’t post private contact details or secrets.</p><fieldset disabled={create.isPending}><label>Idea title<input className="ua-input" required maxLength={120} value={input.title} onChange={e => setInput({ ...input, title: e.target.value })} /></label><label>What would you like to build?<textarea className="ua-input" required maxLength={5000} rows={7} value={input.description} onChange={e => setInput({ ...input, description: e.target.value })} /></label><label>Project mindset<select className="ua-select" value={input.goal} onChange={e => setInput({ ...input, goal: e.target.value })}><option value="LEARNING">Learn together</option><option value="PORTFOLIO">Build a portfolio project</option><option value="STARTUP">Explore a startup idea</option></select></label><SkillPicker skills={skills.data} value={input.skillIds} max={15} onChange={skillIds => setInput({ ...input, skillIds })} /><p>Select at least one required skill. Students who opted into matching receive an in-app notification.</p></fieldset><button className="ua-btn ua-btn--primary" disabled={create.isPending || !input.skillIds.length || !input.title.trim() || !input.description.trim()}>{create.isPending ? 'Posting…' : 'Publish idea'}</button></form>;
+}
+export function CollaborationDetailPage() {
+  const { id = '' } = useParams(); const { user } = useAuth(); const [message, setMessage] = useState('');
+  const detail = useQuery({ queryKey: ['collaborate', user?.id, 'detail', id], queryFn: () => api.detail(id) });
+  const join = useAction((text: string) => api.join(id, text), 'Join request sent', () => setMessage(''));
+  const decide = useAction(({ memberId, status }: { memberId: string; status: string }) => api.decide(id, memberId, status), 'Join request reviewed');
+  const status = useAction((value: string) => api.status(id, value), 'Project status updated');
+  if (!detail.data) return <QueryState loading={detail.isLoading} error={detail.isError} retry={() => void detail.refetch()} />;
+  const d = detail.data; const i = d.idea;
+  return <><article className="collab-card collab-form"><div className="collab-tags"><span>{label(i.goal)}</span><span>{label(i.status)}</span></div><h2>{i.title}</h2><p>Proposed by <PersonLink person={i.owner} /></p><p className="collab-preserve">{i.description}</p><h3>Skills needed</h3><div className="collab-tags">{i.skills.map(s => <span key={s.id}>{s.name} · {label(s.level)}</span>)}</div>{d.owner && <label>Project status<select className="ua-select" value={i.status} disabled={status.isPending} onChange={e => status.mutate(e.target.value)}>{['OPEN', 'BUILDING', 'COMPLETED', 'CLOSED'].map(s => <option key={s} value={s}>{label(s)}</option>)}</select></label>}{d.teamMember && <Link className="ua-btn ua-btn--primary" to={`/collaborate/ideas/${id}/workspace`}>Open team workspace</Link>}{!d.teamMember && !d.myRequest && i.status === 'OPEN' && <form onSubmit={e => { e.preventDefault(); join.mutate(message); }}><label>Introduce yourself to the idea owner<textarea className="ua-input" required rows={3} maxLength={1000} value={message} onChange={e => setMessage(e.target.value)} placeholder="What can you contribute, and what would you like to learn?" /></label><button className="ua-btn ua-btn--primary" disabled={join.isPending || !message.trim()}>Request to join</button></form>}{!d.teamMember && d.myRequest && <p role="status">Your request: {label(d.myRequest)}</p>}</article><section className="collab-card collab-form"><h2>{d.owner ? 'Team & join requests' : 'Project team'}</h2><p>Owner: <PersonLink person={i.owner} /></p>{d.members.length === 0 && <p>No teammates yet.</p>}{d.members.map(m => <div className="collab-member" key={m.id}><p><PersonLink person={m.person} /> · {label(m.status)}</p>{m.message && <p className="collab-preserve">{m.message}</p>}{d.owner && m.status === 'REQUESTED' && ['OPEN', 'BUILDING'].includes(i.status) && <div className="collab-actions"><button className="ua-btn ua-btn--primary" disabled={decide.isPending} onClick={() => decide.mutate({ memberId: m.id, status: 'ACCEPTED' })}>Accept {m.person.name}</button><button className="ua-btn ua-btn--secondary" disabled={decide.isPending} onClick={() => decide.mutate({ memberId: m.id, status: 'REJECTED' })}>Decline {m.person.name}</button></div>}</div>)}</section></>;
+}
+export function CollaborationWorkspacePage() {
+  const { id = '' } = useParams(); const { user } = useAuth(); const [body, setBody] = useState(''); const [link, setLink] = useState(''); const [page, setPage] = useState(0);
+  const detail = useQuery({ queryKey: ['collaborate', user?.id, 'detail', id], queryFn: () => api.detail(id) });
+  const updates = useQuery({ queryKey: ['collaborate', user?.id, 'updates', id, page], queryFn: () => api.updates(id, page), enabled: detail.data?.teamMember === true });
+  const post = useAction(() => api.addUpdate(id, body, link), 'Team update posted', () => { setBody(''); setLink(''); setPage(0); });
+  if (!detail.data) return <QueryState loading={detail.isLoading} error={detail.isError} retry={() => void detail.refetch()} />;
+  if (!detail.data.teamMember) return <section className="collab-card"><h2>Team workspace</h2><p>Only the owner and accepted teammates can access this workspace.</p><Link to={`/collaborate/ideas/${id}`} className="collab-link">View idea and request to join</Link></section>;
+  const closed = ['COMPLETED', 'CLOSED'].includes(detail.data.idea.status);
+  return <section className="collab-form"><header><Link className="collab-link" to={`/collaborate/ideas/${id}`}>← Back to idea</Link><h2>{detail.data.idea.title} · Team workspace</h2><p>A private shared project log. Plan tasks, discuss decisions, share repositories and demos, and record what each teammate learned and contributed.</p></header>{closed ? <p>This project is {label(detail.data.idea.status)}. The owner can reopen it to continue working.</p> : <form className="collab-card collab-form" onSubmit={e => { e.preventDefault(); post.mutate(undefined); }}><fieldset disabled={post.isPending}><label>Team update<textarea className="ua-input" required maxLength={3000} rows={4} value={body} onChange={e => setBody(e.target.value)} placeholder="What did you build, learn, or need help with?" /></label><label>Repository, task board, or demo link (optional)<input className="ua-input" type="url" pattern="https://.*" maxLength={1000} value={link} onChange={e => setLink(e.target.value)} placeholder="https://" /></label></fieldset><button className="ua-btn ua-btn--primary" disabled={post.isPending || !body.trim()}>Share with team</button></form>}<QueryState loading={updates.isLoading} error={updates.isError} retry={() => void updates.refetch()} />{updates.data && <>{!updates.data.content.length && <p>No updates yet. Start by agreeing on roles and your first milestone.</p>}{updates.data.content.map(u => <article className="collab-card" key={u.id}><p><PersonLink person={u.author} /> · <time dateTime={u.createdAt}>{new Date(u.createdAt).toLocaleString()}</time></p><p className="collab-preserve">{u.body}</p>{u.link && <a className="collab-link" href={u.link} target="_blank" rel="noopener noreferrer">Open shared project link ↗</a>}</article>)}<Pager page={page} last={updates.data.last} change={setPage} /></>}</section>;
+}
+export function CollaborationNotificationsPage() {
+  const { user } = useAuth(); const [page, setPage] = useState(0);
+  const notifications = useQuery({ queryKey: ['collaborate', user?.id, 'notifications', page], queryFn: () => api.notifications(page), refetchInterval: 30_000 });
+  const read = useAction(api.read, 'Notification marked as read');
+  return <section className="collab-form"><h2>Collaboration notifications</h2><p>Skill matches, join requests, and decisions are saved here even when you’re away. <Link className="collab-link" to="/collaborate/skills">Manage skill matching</Link></p><QueryState loading={notifications.isLoading} error={notifications.isError} retry={() => void notifications.refetch()} />{notifications.data && <>{!notifications.data.content.length && <p>No notifications yet. Add your skills and turn matching on to hear about new ideas.</p>}{notifications.data.content.map(n => <article className="collab-card" key={n.id}><p>{!n.seen && <strong>New · </strong>}{n.message}</p><time dateTime={n.createdAt}>{new Date(n.createdAt).toLocaleString()}</time><div className="collab-actions"><Link className="collab-link" to={`/collaborate/ideas/${n.ideaId}`}>View idea</Link>{!n.seen && <button className="ua-btn ua-btn--secondary" disabled={read.isPending} onClick={() => read.mutate(n.id)}>Mark as read</button>}</div></article>)}<Pager page={page} last={notifications.data.last} change={setPage} /></>}</section>;
+}

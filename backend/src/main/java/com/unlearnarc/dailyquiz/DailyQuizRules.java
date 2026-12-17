@@ -82,6 +82,13 @@ public class DailyQuizRules {
             n < minimumEvidence ? "LOW" : n < proficientQuestions ? "MODERATE" : "HIGH", last, success, due, improving);
     }
     public Reason reason(Evidence e, boolean learned) {
+        return reason(e, learned, false);
+    }
+    public Reason reason(Evidence e, boolean learned, boolean completed) {
+        // Completion is a durable milestone, not evidence of sustained mastery.
+        // Weakness and due revisions still take priority after completion.
+        if (completed && (e.state() == State.NOT_ASSESSED || e.state() == State.INSUFFICIENT_DATA
+                || e.state() == State.DEVELOPING)) return Reason.MAINTENANCE_REVIEW;
         return switch (e.state()) {
             case NEEDS_REVISION -> Reason.REVISION_DUE;
             case NEEDS_FOUNDATION -> Reason.LOW_TOPIC_MASTERY;
@@ -102,6 +109,10 @@ public class DailyQuizRules {
         return slot % 3 == 0 ? Difficulty.EASY : Difficulty.MEDIUM;
     }
     public List<Pick> select(List<Candidate> pool, Map<String,Evidence> evidence, Set<String> learned, LocalDate date, ZoneId zone, int budget) {
+        return select(pool, evidence, learned, Set.of(), date, zone, budget);
+    }
+    public List<Pick> select(List<Candidate> pool, Map<String,Evidence> evidence, Set<String> learned,
+            Set<String> completed, LocalDate date, ZoneId zone, int budget) {
         List<Pick> result = new ArrayList<>(); Set<String> used = new HashSet<>(); Map<String,Integer> topicUse = new HashMap<>();
         int target = Math.max(1, Math.min(30, Math.min(targetCount, budget)));
         for (int slot = 0; slot < target; slot++) {
@@ -111,8 +122,8 @@ public class DailyQuizRules {
             Comparator<Candidate> order = Comparator
                 // Reuse is last resort across all relevant topics, not just inside a quota.
                 .comparingInt((Candidate q) -> q.exposure() != null && !q.exposure().atZone(zone).toLocalDate().isBefore(date.minusDays(repetitionDays)) ? 1 : 0)
-                .thenComparingInt(q -> category(reason(evidence.get(q.topic()), learned.contains(q.topic()))) == wantedCategory ? 0 : 1)
-                .thenComparingInt(q -> priority(reason(evidence.get(q.topic()), learned.contains(q.topic()))))
+                .thenComparingInt(q -> category(reason(evidence.get(q.topic()), learned.contains(q.topic()), completed.contains(q.topic()))) == wantedCategory ? 0 : 1)
+                .thenComparingInt(q -> priority(reason(evidence.get(q.topic()), learned.contains(q.topic()), completed.contains(q.topic()))))
                 .thenComparingInt(q -> topicUse.getOrDefault(q.topic(), 0))
                 .thenComparingInt(q -> Math.abs(q.difficulty().ordinal() - preferred(evidence.get(q.topic()), position).ordinal()))
                 .thenComparingInt(q -> q.exposure() == null ? 0 : 1)
@@ -126,7 +137,7 @@ public class DailyQuizRules {
                 .min(order).orElse(null);
             if (q == null) break;
             used.add(q.id()); topicUse.merge(q.topic(),1,Integer::sum);
-            result.add(new Pick(q, reason(evidence.get(q.topic()), learned.contains(q.topic())), q.exposure()!=null,
+            result.add(new Pick(q, reason(evidence.get(q.topic()), learned.contains(q.topic()), completed.contains(q.topic())), q.exposure()!=null,
                 q.difficulty()!=preferred(evidence.get(q.topic()), slot)));
         }
         return List.copyOf(result);

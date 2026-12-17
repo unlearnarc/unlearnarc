@@ -1,5 +1,6 @@
 package com.unlearnarc.topic.service;
 
+import com.unlearnarc.course.entity.Course;
 import com.unlearnarc.course.repository.CourseRepository;
 import com.unlearnarc.topic.dto.TopicRequest;
 import com.unlearnarc.topic.dto.TopicResponse;
@@ -11,8 +12,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalTime;
 import java.util.List;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -31,7 +32,9 @@ public class TopicService {
             throw new IllegalArgumentException("Topic already exists in this course: " + request.getName());
         }
         Topic topic = topicMapper.toEntity(request);
-        return topicMapper.toResponse(topicRepository.save(topic));
+        Topic saved = topicRepository.save(topic);
+        syncCourseAggregates(saved.getCourseId());
+        return topicMapper.toResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -55,16 +58,37 @@ public class TopicService {
 
     public TopicResponse update(String id, TopicRequest request) {
         Topic topic = getOrThrow(id);
+        String previousCourseId = topic.getCourseId();
         if (!courseRepository.existsById(request.getCourseId())) {
             throw new EntityNotFoundException("Course not found: " + request.getCourseId());
         }
         topicMapper.updateEntity(request, topic);
-        return topicMapper.toResponse(topicRepository.save(topic));
+        Topic saved = topicRepository.save(topic);
+        syncCourseAggregates(saved.getCourseId());
+        if (previousCourseId != null && !previousCourseId.equals(saved.getCourseId())) {
+            syncCourseAggregates(previousCourseId);
+        }
+        return topicMapper.toResponse(saved);
     }
 
     public void delete(String id) {
-        getOrThrow(id);
+        Topic topic = getOrThrow(id);
+        String courseId = topic.getCourseId();
         topicRepository.deleteById(id);
+        syncCourseAggregates(courseId);
+    }
+
+    private void syncCourseAggregates(String courseId) {
+        if (courseId == null || courseId.isBlank()) return;
+        Course course = courseRepository.findById(courseId).orElse(null);
+        if (course == null) return;
+        List<Topic> courseTopics = topicRepository.findByCourseIdOrderByTopicOrder(courseId);
+        long totalSeconds = courseTopics.stream()
+                .mapToLong(t -> t.getTime() == null ? 0L : t.getTime().toSecondOfDay())
+                .sum();
+        course.setTotalTime(LocalTime.ofSecondOfDay(Math.min(totalSeconds, 86_399L)));
+        course.setTopicsCount(courseTopics.size());
+        courseRepository.save(course);
     }
 
     private Topic getOrThrow(String id) {

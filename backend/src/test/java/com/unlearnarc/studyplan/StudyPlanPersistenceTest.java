@@ -44,6 +44,8 @@ class StudyPlanPersistenceTest {
     @Autowired SkillCourseMappingRepository sc;
     @Autowired StudyPlanRepository plans;
     @Autowired StudyTaskRepository tasks;
+    @Autowired com.unlearnarc.quspool.repository.TestResultRepository results;
+    @Autowired com.unlearnarc.quspool.repository.UserTestAttemptRepository attempts;
     String email, domainId, courseId;
     @BeforeEach void seed() {
         email = UUID.randomUUID()+"@example.test";
@@ -95,6 +97,42 @@ class StudyPlanPersistenceTest {
         assertEquals(0,service.dashboard(email,null).summary().remaining());
         var invalid=new StudyPlanModels.Preferences(Set.of("missing"),"CAREER","BEGINNER",30,Set.of(1),"ALL",Set.of(),"UTC");
         assertThrows(IllegalArgumentException.class,()->service.save(email,invalid,true));
+    }
+    void recordTopicScore(String topicId, int earned) {
+        var result = com.unlearnarc.quspool.entity.TestResult.builder().poolId("historical-pool")
+            .entityType(com.unlearnarc.quspool.entity.QuestionPool.ScopeType.TOPIC).entityId(topicId)
+            .totalQuestions(100).correctCount(earned).wrongCount(100-earned).skippedCount(0)
+            .totalPoints(100).earnedPoints(earned).scorePercentage((double)earned)
+            .passPercentage(90).passed(false).improvementNeeded(true).build();
+        result = results.saveAndFlush(result);
+        attempts.saveAndFlush(com.unlearnarc.quspool.entity.UserTestAttempt.builder()
+            .userId(users.findByEmail(email).orElseThrow().getId()).testId(result.getId()).build());
+    }
+    @Test void existingQualifyingScoresSkipOnlyCompletedTopicsDuringGeneration() {
+        var ts = topics.findByCourseIdOrderByTopicOrder(courseId);
+        recordTopicScore(ts.get(0).getId(), 61);
+        recordTopicScore(ts.get(1).getId(), 60);
+        generate();
+        assertEquals(5, tasks.count());
+        assertTrue(tasks.findAll().stream().allMatch(t -> t.getTopicKey().equals(ts.get(1).getId())));
+        assertFalse(service.dashboard(email, null).todayTasks().get(0).topicCompleted());
+        assertEquals(60.0, service.dashboard(email, null).todayTasks().get(0).bestTopicScore());
+    }
+    @Test void checkboxDoesNotGrantTopicCompletionAndTestTaskRequiresQualifyingQuiz() {
+        generate();
+        var first = tasks.findAll().stream().filter(t -> t.getRevisionInterval() == 0).findFirst().orElseThrow();
+        service.complete(email, first.getId());
+        assertFalse(service.dashboard(email, null).todayTasks().stream().filter(t -> t.id().equals(first.getId())).findFirst().orElseThrow().topicCompleted());
+        var test = tasks.findAll().stream().filter(t -> t.getTopicKey().equals(first.getTopicKey()) && t.getRevisionInterval() == 7).findFirst().orElseThrow();
+        tasks.findAll().stream().filter(t -> t.getTopicKey().equals(first.getTopicKey()) && t.getRevisionInterval() < 7)
+            .forEach(t -> t.setCompletedAt(Instant.parse("2026-06-01T10:00:00Z")));
+        test.setTaskType("Test"); test.setScheduledDate(LocalDate.of(2026,6,1)); tasks.flush();
+        recordTopicScore(first.getTopicKey(), 60);
+        assertThrows(IllegalStateException.class, () -> service.complete(email, test.getId()));
+        recordTopicScore(first.getTopicKey(), 61);
+        service.complete(email, test.getId()); tasks.flush();
+        assertNotNull(test.getCompletedAt());
+        assertTrue(service.dashboard(email, null).todayTasks().stream().filter(t -> t.id().equals(test.getId())).findFirst().orElseThrow().topicCompleted());
     }
     @Test void futureTasksCannotBeCompletedEarly() {
         generate(); var t=tasks.findAll().stream().filter(x->x.getRevisionInterval()>0).findFirst().orElseThrow();

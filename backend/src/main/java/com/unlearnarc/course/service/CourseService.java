@@ -26,6 +26,7 @@ public class CourseService {
             throw new IllegalArgumentException("Course already exists: " + request.getName());
         }
         Course course = courseMapper.toEntity(request);
+        if (course.getImgUrl() == null) course.setImgUrl("");
         return courseMapper.toResponse(courseRepository.save(course));
     }
 
@@ -44,6 +45,7 @@ public class CourseService {
     public CourseResponse update(String id, CourseRequest request) {
         Course course = getOrThrow(id);
         courseMapper.updateEntity(request, course);
+        if (course.getImgUrl() == null) course.setImgUrl("");
         return courseMapper.toResponse(courseRepository.save(course));
     }
 

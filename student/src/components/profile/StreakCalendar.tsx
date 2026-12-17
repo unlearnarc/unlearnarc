@@ -32,7 +32,7 @@ export const StreakCalendar: React.FC = () => {
     return date;
   })), [start]);
   const monthLabels = weeks.map((week, index) => index === 0 || week[0].getMonth() !== weeks[index - 1][0].getMonth() ? week[0].toLocaleDateString(i18n.language, { month: 'short' }) : '');
-  const title = t('profile.compact.activity', 'Activity Calendar');
+  const title = t('learningJournal.visitCalendar', 'Visit history');
 
   return <section className="card profile-calendar" aria-labelledby="profile-calendar-title">
     <header className="profile-card-heading">
@@ -54,7 +54,7 @@ export const StreakCalendar: React.FC = () => {
           </div>
         </div>
       </div>
-      {/* The API tracks presence, not event counts. Do not imply invented intensity. */}
+      <p className="text-xs text-text-secondary">{t('learningJournal.visitExplanation', 'Visits are kept for your history. Use your learning journal to record what you learned; a rest day never removes your learning progress.')}</p>
       <div className="profile-calendar-legend"><span className="w-3 h-3 rounded-[3px] bg-surface-soft border border-border" />{t('profile.compact.noActivity', 'No activity')}<span className="w-3 h-3 rounded-[3px] bg-primary-500" />{t('profile.compact.active', 'Active')}</div>
     </>}
   </section>;

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 const question = { id: 'item', questionId: 'question', topicId: 'topic', topicName: 'Recursion', href: '/courses/course?topic=topic', reason: 'DIAGNOSTIC_ASSESSMENT', selectionExplanation: 'We are still assessing your understanding of this concept.', difficulty: 'EASY', questionType: 'MCQ', text: 'Which case terminates recursion?', options: [{ id: 'a', text: 'Base case' }, { id: 'b', text: 'Recursive case' }], selectedAnswerIds: [] as string[] };
 const session = { id: 'session', learningDate: '2025-03-10', timeZone: 'UTC', status: 'GENERATED', ruleVersion: 'daily-v1', correctCount: 0, incorrectCount: 0, questions: [question], notices: ['This short practice does not cover your overall knowledge.'] };
 async function setup(page: Page, mode = 'normal') {
-  let current: any = mode === 'empty' ? { ...session, questions: [], notices: ['No eligible questions are available.'] } : structuredClone(session);
+  let current: any = mode === 'new' ? null : mode === 'empty' ? { ...session, questions: [], notices: ['No eligible questions are available.'] } : structuredClone(session);
   const calls: string[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('ua_user_token', 'daily-ui-contract');
@@ -14,6 +14,7 @@ async function setup(page: Page, mode = 'normal') {
     calls.push(`${route.request().method()} ${path}`);
     if (path.endsWith('/daily-quiz/today') && mode === 'error') return route.fulfill({ status: 503, json: { success: false } });
     if (path.endsWith('/daily-quiz/today') && mode === 'loading') await new Promise(r => setTimeout(r, 2000));
+    if (path.endsWith('/daily-quiz/today') && route.request().method() === 'POST' && new URL(route.request().url()).searchParams.get('enrolledEasy') === 'true') current = structuredClone(session);
     if (path.endsWith('/start')) current = { ...current, status: 'IN_PROGRESS', startedAt: '2025-03-10T12:00:00Z' };
     if (path.endsWith('/answers/item')) {
       expect(route.request().postDataJSON()).toEqual({ selectedAnswerIds: ['a'] });
@@ -21,8 +22,8 @@ async function setup(page: Page, mode = 'normal') {
     }
     if (path.endsWith('/complete')) current = { ...current, status: 'COMPLETED' };
     const data = path.endsWith('/user-auth/me') ? { id: 'daily-student', name: 'Learner', email: 'learner@example.test' }
-      : path.endsWith('/insights') ? [{ topicId: 'topic', name: 'Recursion', href: question.href, recommendation: question.selectionExplanation, evidence: { state: 'INSUFFICIENT_DATA', distinctQuestions: current.correctCount, confidence: 'LOW' } }]
-      : path.endsWith('/history') ? { content: [], last: true }
+      : path.endsWith('/insights') ? [{ topicId: 'topic', name: 'Recursion', href: question.href, recommendation: question.selectionExplanation, evidence: { state: 'INSUFFICIENT_DATA', distinctQuestions: current?.correctCount ?? 0, confidence: 'LOW' } }]
+      : path.endsWith('/history') ? { content: mode === 'history' ? [structuredClone(session)] : [], last: true }
       : path.includes('/daily-quiz/') ? current : path.includes('streak') ? { currentStreak: 0 } : [];
     await route.fulfill({ json: { success: true, data } });
   });
@@ -49,4 +50,25 @@ test('load failure exposes retry', async ({ page }) => {
 });
 test('loading state is accessible', async ({ page }) => {
   await setup(page, 'loading'); await page.goto('/daily-quiz'); await expect(page.getByRole('status').filter({ hasText: 'Loading your daily quiz' })).toBeVisible();
+});
+test('compact insights expand with keyboard and preserve lesson links', async ({ page }) => {
+  await setup(page); await page.goto('/daily-quiz');
+  const insight = page.locator('.daily-insight');
+  await expect(insight.locator('summary')).toContainText('Recursion');
+  await expect(insight.getByRole('link', { name: 'Open lesson' })).toBeHidden();
+  await insight.locator('summary').focus(); await page.keyboard.press('Enter');
+  await expect(insight.getByRole('link', { name: 'Open lesson' })).toHaveAttribute('href', question.href);
+  await expect(insight).toHaveAttribute('open', '');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+test('compact history tiles open sessions and return to today', async ({ page }) => {
+  await setup(page, 'history'); await page.goto('/daily-quiz');
+  const tile = page.locator('.daily-history');
+  await expect(tile).toContainText('2025-03-10');
+  expect((await tile.boundingBox())!.height).toBeLessThan(130);
+  await tile.click();
+  await expect(tile).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Back to today' }).click();
+  await expect(tile).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

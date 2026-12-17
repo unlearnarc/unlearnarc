@@ -1,0 +1,35 @@
+.course-map-page { display: grid; gap: 24px; }
+.course-map-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
+.course-map-heading h1 { font-size: 1.6rem; font-weight: 700; color: var(--ua-text-primary); margin: 8px 0; }
+.course-map-heading p:not(.course-map-eyebrow), .course-map-footnote { font-size: .85rem; color: var(--ua-text-secondary); }
+.course-map-eyebrow { display: flex; align-items: center; gap: 8px; color: var(--ua-primary); font-size: .7rem; font-weight: 700; letter-spacing: .1em; }
+.course-map-count { padding: 8px 14px; border: 1px solid var(--ua-border); border-radius: 24px; color: var(--ua-text-secondary); font-size: .8rem; background: var(--ua-surface); }
+.course-map-canvas { background-color: var(--ua-surface); background-image: radial-gradient(var(--ua-border) 1px, transparent 1px); background-size: 20px 20px; border: 1px solid var(--ua-border); border-radius: 20px; padding: 48px 32px 72px; min-height: 360px; }
+.course-map-root { position: relative; max-width: 360px; margin: 0 auto; padding: 22px; display: grid; justify-items: center; gap: 8px; text-align: center; border: 2px solid var(--ua-primary); background: var(--ua-surface); border-radius: 16px; color: var(--ua-primary); box-shadow: var(--ua-shadow-card); }
+.course-map-root h2 { color: var(--ua-text-primary); font-size: 1rem; font-weight: 700; overflow-wrap: anywhere; }
+.course-map-root > span { font-size: .75rem; color: var(--ua-text-secondary); }
+.course-map-branches { position: relative; list-style: none; padding: 32px 0 0; margin: 0 auto; max-width: 860px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 64px; }
+.course-map-branches::before { content: ''; position: absolute; width: 2px; background: var(--ua-border-strong); top: 0; bottom: 56px; left: calc(50% - 1px); }
+.course-map-branch { position: relative; padding: 20px 0; min-width: 0; display: flex; align-items: center; }
+.course-map-branch::before { content: ''; position: absolute; height: 2px; background: var(--ua-border-strong); left: 0; right: -32px; top: 50%; }
+.course-map-branch:nth-child(even)::before { left: -32px; right: 0; }
+.course-map-topic { position: relative; width: 100%; }
+.course-map-node { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 72px; padding: 16px; border: 1px solid var(--ua-border-strong); border-radius: 12px; background: var(--ua-surface); color: var(--ua-text-primary); font-size: .875rem; font-weight: 600; text-align: start; box-shadow: var(--ua-shadow-card); cursor: pointer; }
+.course-map-node svg { flex-shrink: 0; color: var(--ua-text-secondary); }
+.course-map-node span { overflow-wrap: anywhere; min-width: 0; }
+.course-map-topic.is-complete .course-map-node { border-color: var(--ua-success); background: var(--ua-success-soft); }
+.course-map-topic.is-complete svg, .course-map-root.is-complete { color: var(--ua-success); }
+.course-map-node:focus-visible { outline: 3px solid var(--ua-focus-ring); outline-offset: 3px; }
+.course-map-tooltip { display: none; position: absolute; z-index: 10; inset-inline: 0; top: calc(100% + 6px); padding: 12px 16px; border-radius: 10px; background: var(--ua-surface-elevated); border: 1px solid var(--ua-border-strong); box-shadow: var(--ua-shadow-hover); color: var(--ua-text-primary); font-size: .8rem; gap: 4px; }
+.course-map-tooltip span { color: var(--ua-text-secondary); }
+.course-map-topic:hover .course-map-tooltip, .course-map-topic:focus-within .course-map-tooltip, .course-map-topic.is-open .course-map-tooltip { display: grid; }
+.course-map-empty { margin-top: 32px; text-align: center; color: var(--ua-text-secondary); }
+@media (max-width: 600px) {
+  .course-map-canvas { padding: 28px 16px 80px; }
+  .course-map-branches { grid-template-columns: minmax(0, 1fr); padding-inline-start: 28px; padding-top: 20px; gap: 0; }
+  .course-map-branches::before { left: 10px; bottom: 56px; }
+  .course-map-branch::before, .course-map-branch:nth-child(even)::before { left: -18px; right: 0; }
+  .course-map-root { margin-inline-start: 10px; }
+  .course-map-tooltip { position: static; margin-top: 6px; }
+  .course-map-node { scroll-margin-block: 100px; }
+}

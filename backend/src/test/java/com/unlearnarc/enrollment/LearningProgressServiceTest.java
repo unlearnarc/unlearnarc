@@ -28,20 +28,30 @@ class LearningProgressServiceTest {
                 EnrolledCourse.builder().userId("user").courseId("course").build()));
     }
 
-    @Test void enrollmentAndExactly65DoNotCompleteCourse() {
-        when(results.findForLearner("user")).thenReturn(List.of(result(ScopeType.COURSE, "course", 65, 100)));
+    @Test void enrollmentAndExactly60DoNotCompleteTopicsOrCourse() {
+        when(results.findForLearner("user")).thenReturn(List.of(result(ScopeType.TOPIC, "one", 60, 100)));
         var progress = service.forCourses("user", List.of("course")).get("course");
         assertThat(progress.enrolled()).isTrue();
         assertThat(progress.completed()).isFalse();
         assertThat(progress.progressPercent()).isZero();
     }
 
-    @Test void courseQuizAbove65CompletesWithoutMarkingUnattemptedTopics() {
-        when(results.findForLearner("user")).thenReturn(List.of(result(ScopeType.COURSE, "course", 66, 100)));
+    @Test void perfectCourseQuizDoesNotReplaceTopicCompletion() {
+        when(results.findForLearner("user")).thenReturn(List.of(result(ScopeType.COURSE, "course", 100, 100)));
+        var progress = service.forCourses("user", List.of("course")).get("course");
+        assertThat(progress.completed()).isFalse();
+        assertThat(progress.completedTopics()).isZero();
+        assertThat(progress.progressPercent()).isZero();
+        assertThat(progress.bestCourseScore()).isEqualTo(100);
+    }
+
+    @Test void above60QualifiesUsingUnroundedPoints() {
+        when(results.findForLearner("user")).thenReturn(List.of(
+                result(ScopeType.TOPIC, "one", 600001, 1000000),
+                result(ScopeType.TOPIC, "two", 61, 100)));
         var progress = service.forCourses("user", List.of("course")).get("course");
         assertThat(progress.completed()).isTrue();
-        assertThat(progress.completedTopics()).isZero();
-        assertThat(progress.progressPercent()).isEqualTo(100);
+        assertThat(progress.completedTopics()).isEqualTo(2);
     }
 
     @Test void allTopicsCompleteCourseAndLaterFailuresDoNotEraseMastery() {
@@ -55,7 +65,7 @@ class LearningProgressServiceTest {
 
     @Test void partialTopicsAndUnrelatedScopesDoNotCompleteCourse() {
         when(results.findForLearner("user")).thenReturn(List.of(
-                result(ScopeType.TOPIC, "one", 70, 100), result(ScopeType.TOPIC, "two", 65, 100),
+                result(ScopeType.TOPIC, "one", 61, 100), result(ScopeType.TOPIC, "two", 60, 100),
                 result(ScopeType.DOMAIN, "course", 100, 100), result(ScopeType.COURSE, "other", 100, 100)));
         var progress = service.forCourses("user", List.of("course")).get("course");
         assertThat(progress.completed()).isFalse();

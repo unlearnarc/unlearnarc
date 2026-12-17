@@ -44,6 +44,17 @@ class DailyProfileIT {
     @Test void explicitCompletedLearningSchedulesRevisionWithoutMastery(){Bank b=bank();tx.executeWithoutResult(st->{StudyPlan p=new StudyPlan();p.setUser(em.getReference(User.class,user.getId()));p.setStartDate(LocalDate.of(2025,3,1));p.setGoal("FUNDAMENTALS");p.setSkillLevel("BEGINNER");p.setDailyMinutes(15);p.setCourseMode("MANUAL");p.setTimeZone("America/Los_Angeles");em.persist(p);
         StudyTask t=new StudyTask();t.setPlan(p);t.setTopic(em.getReference(Topic.class,b.topic()));t.setCourse(em.getReference(Course.class,b.course()));t.setTopicKey(b.topic());t.setTitle("Learned topic");t.setCourseName("Profile course");t.setTaskType("Learn");t.setActivity("Study");t.setOriginalLearningDate(LocalDate.of(2025,3,1));t.setScheduledDate(LocalDate.of(2025,3,1));t.setEstimatedMinutes(10);t.setCompletedAt(Instant.parse("2025-03-01T12:00:00Z"));em.persist(t);
     });var s=service.today(user.getEmail(),true);assertThat(s.learningDate()).isEqualTo(LocalDate.of(2025,3,9));assertThat(s.questions().get(0).reason()).isEqualTo("REVISION_DUE");assertThat(service.insights(user.getEmail(),false).get(0).evidence().mastery()).isZero();}
+    @Test void qualifyingHistoricalQuizExposesCompletionAndSelectsMaintenance() {
+        Bank b = bank();
+        result(b, "[]", false);
+        tx.executeWithoutResult(st -> em.createQuery("update TestResult r set r.earnedPoints=2 where r.entityId=:topic")
+            .setParameter("topic", b.topic()).executeUpdate());
+        var insight = service.insights(user.getEmail(), false).get(0);
+        assertThat(insight.completed()).isTrue();
+        assertThat(insight.bestScore()).isCloseTo(200.0 / 3, within(.001));
+        assertThat(insight.evidence().distinctQuestions()).isZero();
+        assertThat(service.today(user.getEmail(), true).questions()).allMatch(q -> q.reason().equals("MAINTENANCE_REVIEW"));
+    }
     @Test void generalDiagnosticsRequireOptInAndReturnNoMasteryClaims(){Bank b=bank();assertThat(service.insights(user.getEmail(),false)).isEmpty();tx.executeWithoutResult(st->{DailyPoolPolicy p=new DailyPoolPolicy();p.setPoolId(b.pool());p.setGeneralDiagnostic(true);em.persist(p);});try{var s=service.today(user.getEmail(),true);assertThat(s.questions()).hasSize(4);assertThat(s.questions()).allMatch(q->q.reason().equals("DIAGNOSTIC_ASSESSMENT"));}finally{tx.executeWithoutResult(st->em.remove(em.find(DailyPoolPolicy.class,b.pool())));}}
     @Test @org.springframework.security.test.context.support.WithMockUser(roles="ADMIN") void adminQualityQueryExecutes(){bank();tx.executeWithoutResult(st->assertThat(admin.quality()).isNotNull());}
 }

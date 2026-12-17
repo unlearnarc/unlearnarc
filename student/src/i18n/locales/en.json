@@ -36,6 +36,7 @@
     "explore": "Explore",
     "myCourses": "My Courses",
     "studyPlan": "Study Plan",
+    "workspace": "AI Workspace",
     "algorithms": "Visualizer",
     "animations": "Animations",
     "contests": "Contests",
@@ -54,6 +55,7 @@
     "expand": "Expand sidebar",
     "signOut": "Sign out",
     "continueWithGoogle": "Continue with Google",
+    "continueWithCombine": "Continue with Combine",
     "student": "Student",
     "profile": "Profile"
   },

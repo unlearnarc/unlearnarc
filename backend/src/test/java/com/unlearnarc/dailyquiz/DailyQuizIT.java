@@ -49,6 +49,45 @@ class DailyQuizIT {
     });}
     @Test void noBankReturnsHelpfulPersistedEmptySession(){JsonNode s=post("/today",null);assertThat(s.path("questions")).isEmpty();assertThat(s.path("notices").toString()).contains("No eligible questions");assertThat(post("/today",null).path("id")).isEqualTo(s.path("id"));}
     @Test void enrollmentDoesNotImplyLessonCompletion(){bank(true,false,false);assertThat(post("/today",null).path("questions")).isEmpty();}
+    @Test void enrolledStarterNeedsNoPriorTestAndCanPopulateAnEmptySession(){
+        Bank b=bank(true,false,false);
+        JsonNode empty=post("/today",null);
+        assertThat(empty.path("questions")).isEmpty();
+        JsonNode starter=post("/today?enrolledEasy=true",null);
+        assertThat(starter.path("id")).isEqualTo(empty.path("id"));
+        assertThat(starter.path("questions")).hasSize(1);
+        JsonNode q=starter.path("questions").get(0);
+        assertThat(q.path("questionId").asText()).isEqualTo(b.question());
+        assertThat(q.path("difficulty").asText()).isEqualTo("EASY");
+        assertThat(q.path("reason").asText()).isEqualTo("DIAGNOSTIC_ASSESSMENT");
+        assertThat(q.has("correctAnswerIds")).isFalse();
+        assertThat(get("/insights").get(0).path("completed").asBoolean()).isFalse();
+        assertThat(post("/today?enrolledEasy=true",null).path("questions")).isEqualTo(starter.path("questions"));
+        post("/sessions/"+starter.path("id").asText()+"/start",null);
+        assertThat(post("/today?enrolledEasy=true",null).path("status").asText()).isEqualTo("IN_PROGRESS");
+    }
+    @Test void enrolledStarterExcludesUnenrolledInactiveAndNonBeginnerContent(){
+        bank(false,true,false);
+        Bank medium=bank(true,false,false), advanced=bank(true,false,false), inactive=bank(true,false,false);
+        tx.executeWithoutResult(st->{
+            em.find(Question.class,medium.question()).setDifficulty(Question.Difficulty.MEDIUM);
+            em.find(Topic.class,advanced.topic()).setLevel(Topic.TopicLevel.ADVANCED);
+            em.find(QuestionPool.class,inactive.pool()).setIsActive(false);
+        });
+        JsonNode s=post("/today?enrolledEasy=true",null);
+        assertThat(s.path("questions")).isEmpty();
+        assertThat(s.path("notices").toString()).contains("No eligible easy questions");
+    }
+    @Test void enrolledStarterPreservesAnsweredSession(){
+        Bank b=bank(true,true,false);
+        JsonNode s=post("/today",null);String id=s.path("id").asText(),item=s.path("questions").get(0).path("id").asText();
+        post("/sessions/"+id+"/answers/"+item,Map.of("selectedAnswerIds",List.of(b.correct())));
+        post("/sessions/"+id+"/complete",null);
+        JsonNode same=post("/today?enrolledEasy=true",null);
+        assertThat(same.path("id").asText()).isEqualTo(id);
+        assertThat(same.path("status").asText()).isEqualTo("COMPLETED");
+        assertThat(same.path("correctCount").asInt()).isEqualTo(1);
+    }
     @Test void introductoryEnrollmentProducesDiagnosticNotWeakness(){Bank b=bank(true,true,false);JsonNode s=post("/today",null);assertThat(s.path("questions")).hasSize(1);assertThat(s.path("questions").get(0).path("reason").asText()).isEqualTo("DIAGNOSTIC_ASSESSMENT");assertThat(s.path("questions").get(0).has("correctAnswerIds")).isFalse();assertThat(s.toString()).doesNotContain("Right option\",\"correct\":true");assertThat(s.path("questions").get(0).has("explanation")).isFalse();}
     @Test void completeResumeReviewAndIdempotency(){Bank b=bank(true,true,false);JsonNode s=post("/today",null);String id=s.path("id").asText(),item=s.path("questions").get(0).path("id").asText();
         assertThat(post("/sessions/"+id+"/start",null).path("status").asText()).isEqualTo("IN_PROGRESS");

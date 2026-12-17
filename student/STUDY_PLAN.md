@@ -45,7 +45,13 @@ Missed tasks remain visible; regeneration redistributes incomplete work without 
 Late learning completion anchors outstanding revisions to the actual completion date.
 Completed topics' outstanding revisions survive changes in course selection.
 Learner IANA time zone is captured at setup; schedules use date-only calendar arithmetic; completion uses instants.
-Activity starts use published NoteReader content, real course/topic deep links or existing topic quiz routes.
+The dashboard uses a compact Monday–Sunday, four-week calendar (7 columns × 4 rows).
+All four weeks are fetched from the existing dashboard API; paging moves by 28 days.
+Hover, focus or tap a day for an interactive task popup, including Mark as completed.
+Double-click a day (or press Enter) to open its first available unfinished activity, falling back to a completed activity.
+Task titles in the popup open individual activities, including on touch devices; Arrow Down moves keyboard focus into the popup and Escape dismisses it.
+Learning/revision activities use course/topic deep links so all topic notes remain accessible, never a first-note reader. Tests retain existing topic quiz routes.
+Missed tasks are summarized with a shortcut to their calendar dates. Completion guards and history are unchanged.
 Completion is learner-reported and does not manufacture quiz results, points, or enrollment mastery.
 New UI copy is English; sidebar falls back to English for locales without a Study Plan translation.
 Push reminders for study tasks are not automatically subscribed by this feature.

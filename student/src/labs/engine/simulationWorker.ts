@@ -125,6 +125,7 @@ self.onmessage = (ev: MessageEvent<WorkerInbound>) => {
         tickCount = 0;
         engine = new SimulationEngine(msg.scenario as LabScenario);
         sendSnapshot('paused');
+        sendLogs();
         send({ type: 'READY' });
         break;
       }
@@ -136,12 +137,16 @@ self.onmessage = (ev: MessageEvent<WorkerInbound>) => {
         }
         startLoop();
         sendSnapshot('running');
+        sendLogs();
         break;
       }
 
       case 'PAUSE': {
         stopLoop();
-        if (engine) sendSnapshot('paused');
+        if (engine) {
+          sendSnapshot('paused');
+          sendLogs();
+        }
         break;
       }
 
@@ -173,6 +178,7 @@ self.onmessage = (ev: MessageEvent<WorkerInbound>) => {
         if (!engine) return;
         engine.applyAction(msg.action as StudentAction);
         sendSnapshot(running ? 'running' : 'paused');
+        sendLogs();
         break;
       }
 

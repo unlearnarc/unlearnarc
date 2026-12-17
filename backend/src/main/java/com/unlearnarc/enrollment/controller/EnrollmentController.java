@@ -1,6 +1,7 @@
 package com.unlearnarc.enrollment.controller;
 
 import com.unlearnarc.common.ApiResponse;
+import com.unlearnarc.enrollment.dto.CourseProgressResponse;
 import com.unlearnarc.enrollment.dto.EnrolledCourseResponse;
 import com.unlearnarc.enrollment.service.EnrollmentService;
 import com.unlearnarc.user.entity.User;
@@ -33,11 +34,46 @@ public class EnrollmentController {
     private final UserRepository userRepo;
     private final com.unlearnarc.enrollment.service.LearningProgressService progressService;
 
+    public record CompletionRequest(boolean completed) {}
+
+    @PutMapping("/topics/{topicId}/completion")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> setTopicCompletion(
+            @PathVariable String topicId,
+            @RequestBody CompletionRequest req,
+            Authentication auth) {
+        progressService.setTopicCompleted(currentUserId(auth), topicId, req.completed());
+        return ResponseEntity.ok(ApiResponse.ok(
+                Map.of("topicId", topicId, "completed", req.completed()),
+                req.completed() ? "Topic marked as completed" : "Topic completion removed"));
+    }
+
+    @PutMapping("/course/{courseId}/completion")
+    public ResponseEntity<ApiResponse<CourseProgressResponse>> setCourseCompletion(
+            @PathVariable String courseId,
+            @RequestBody CompletionRequest req,
+            Authentication auth) {
+        String userId = currentUserId(auth);
+        progressService.setCourseTopicsCompleted(userId, courseId, req.completed());
+        return ResponseEntity.ok(ApiResponse.ok(
+                progressService.forCourse(userId, courseId),
+                req.completed() ? "Course marked as completed" : "Course completion updated"));
+    }
+
     @GetMapping("/course/{courseId}/progress")
     public ResponseEntity<ApiResponse<com.unlearnarc.enrollment.dto.CourseProgressResponse>> progress(
             @PathVariable String courseId, Authentication auth) {
         return ResponseEntity.ok(ApiResponse.ok(
                 progressService.forCourse(currentUserId(auth), courseId), "Learning progress fetched"));
+    }
+
+    private final com.unlearnarc.enrollment.service.CourseMindMapService mindMapService;
+
+    /** Enrollment and learner identity are checked inside the single bulk query. */
+    @GetMapping("/course/{courseId}/mind-map")
+    public ResponseEntity<ApiResponse<com.unlearnarc.enrollment.dto.CourseMindMapResponse>> mindMap(
+            @PathVariable String courseId, Authentication auth) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                mindMapService.generate(auth.getName(), courseId), "Course mind map fetched"));
     }
 
     /** Start learning a course — maps it to the current user. Idempotent. */

@@ -38,6 +38,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider   jwtTokenProvider;
     private final UserDetailsService userDetailsService;
+    private final com.unlearnarc.security.iam.ActiveUserGuard activeUserGuard;
 
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
@@ -75,7 +76,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String role  = jwtTokenProvider.getRoleFromToken(token);
             String email = jwtTokenProvider.getEmailFromToken(token);
 
-            if ("ADMIN".equals(role)) {
+            if ("ADMIN".equals(role) && jwtTokenProvider.isIamAdmin(token)) {
+                // Signed by this server after the Combine IAM confirmed the ADMIN role.
+                UsernamePasswordAuthenticationToken auth =
+                        new UsernamePasswordAuthenticationToken(
+                                email, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+                auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(auth);
+                log.debug("[JWT] IAM admin authenticated");
+
+            } else if ("ADMIN".equals(role)) {
                 UserDetails userDetails = userDetailsService.loadUserByUsername(email);
                 UsernamePasswordAuthenticationToken auth =
                         new UsernamePasswordAuthenticationToken(
@@ -84,7 +94,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(auth);
                 log.debug("[JWT] Admin authenticated");
 
-            } else if ("USER".equals(role)) {
+            } else if ("USER".equals(role) && activeUserGuard.isActive(email)) {
                 String userId = jwtTokenProvider.getUserIdFromToken(token);
                 UsernamePasswordAuthenticationToken auth =
                         new UsernamePasswordAuthenticationToken(

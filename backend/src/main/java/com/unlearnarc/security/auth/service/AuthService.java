@@ -21,9 +21,13 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider      jwtTokenProvider;
     private final JwtProperties         jwtProperties;
+    private final com.unlearnarc.security.admin.AdminProperties adminProperties;
 
     // ── login ──────────────────────────────────────────────────────────────────
     public AuthResponse login(LoginRequest request) {
+        if (!adminProperties.isStaticLoginEnabled()) {
+            throw new BadCredentialsException("Administrators sign in with their Combine account.");
+        }
         try {
             Authentication auth = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(

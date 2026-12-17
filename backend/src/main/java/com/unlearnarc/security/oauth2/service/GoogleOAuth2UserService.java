@@ -138,12 +138,15 @@ public class GoogleOAuth2UserService extends DefaultOAuth2UserService {
     }
 
     private User updateExistingUser(User user, OAuthUserInfo info) {
+        // A disabled account stays disabled: signing in with Google must not undo an administrator's decision.
+        if (Boolean.FALSE.equals(user.getIsActive())) {
+            throw new OAuth2AuthenticationException(new OAuth2Error("account_disabled"), "This account is disabled.");
+        }
         // Refresh mutable profile fields on every login
         user.setName(info.getName());
         user.setGoogleId(info.getGoogleId());
         user.setProfilePicture(info.getProfilePicture());
         user.setAuthProvider(AuthProvider.GOOGLE);
-        user.setIsActive(true);
         return userRepository.save(user);
     }
 

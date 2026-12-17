@@ -11,6 +11,7 @@ export interface StudyTask {
   id: string; topicId: string; title: string; courseName: string; taskType: string; activity: string;
   scheduledDate: string; originalLearningDate: string; revisionInterval: number; estimatedMinutes: number;
   completedAt?: string; available: boolean; href?: string; noteId?: string;
+  topicCompleted?: boolean; bestTopicScore?: number | null;
 }
 export interface StudyDashboard {
   preferences?: StudyPreferences; planId?: string; generationVersion: number; today: string;

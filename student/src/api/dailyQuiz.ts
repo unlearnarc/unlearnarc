@@ -12,12 +12,14 @@ export interface DailySession {
 }
 export interface DailyInsight {
   topicId: string; name: string; href: string; recommendation: string;
+  completed?: boolean; bestScore?: number | null;
   evidence: { state: string; distinctQuestions: number; confidence: string; nextReview?: string; improving: boolean };
 }
 const session = async (path: string, body?: unknown) => (await api.post<{ data: DailySession }>(path, body)).data.data;
 export const dailyQuizAPI = {
   today: async () => (await api.get<{ data: DailySession | null }>('/daily-quiz/today')).data.data,
   generate: () => session('/daily-quiz/today'),
+  generateEnrolledEasy: () => session('/daily-quiz/today?enrolledEasy=true'),
   get: async (id: string) => (await api.get<{ data: DailySession }>(`/daily-quiz/sessions/${encodeURIComponent(id)}`)).data.data,
   start: (id: string) => session(`/daily-quiz/sessions/${encodeURIComponent(id)}/start`),
   answer: (id: string, item: string, selectedAnswerIds: string[]) => session(`/daily-quiz/sessions/${encodeURIComponent(id)}/answers/${encodeURIComponent(item)}`, { selectedAnswerIds }),

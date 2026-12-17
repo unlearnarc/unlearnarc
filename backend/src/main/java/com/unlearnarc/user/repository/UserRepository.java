@@ -16,6 +16,17 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     Optional<User> findByProfileShareTokenAndIsActiveTrue(String profileShareToken);
 
+    // ── Administration: search by name or email, newest first ──
+    @Query("""
+            SELECT u FROM User u
+            WHERE :q = '' OR LOWER(u.name) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(u.email) LIKE LOWER(CONCAT('%', :q, '%'))
+            ORDER BY u.createdAt DESC
+            """)
+    org.springframework.data.domain.Page<User> searchForAdmin(@Param("q") String q, Pageable pageable);
+
+    long countByIsActiveTrue();
+
     boolean existsByEmail(String email);
     Optional<User> findByEmail(String email);
 
@@ -59,6 +70,44 @@ public interface UserRepository extends JpaRepository<User, String> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE User u SET u.points = COALESCE(u.points, 0) + :delta WHERE u.id = :userId")
     int incrementPoints(@Param("userId") String userId, @Param("delta") long delta);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE `user` u
+            LEFT JOIN (
+                SELECT user_id, SUM(pts) AS total_points
+                FROM (
+                    SELECT a.user_id AS user_id, COALESCE(SUM(r.earned_points), 0) AS pts
+                    FROM user_test_attempts a
+                    JOIN test_result r ON r.id = a.test_id
+                    GROUP BY a.user_id
+                    UNION ALL
+                    SELECT p.user_id AS user_id, COALESCE(SUM(p.total_score), 0) AS pts
+                    FROM contest_participant p
+                    GROUP BY p.user_id
+                ) combined
+                GROUP BY user_id
+            ) agg ON agg.user_id = u.id
+            SET u.points = COALESCE(agg.total_points, 0)
+            WHERE COALESCE(u.points, -1) <> COALESCE(agg.total_points, 0)
+            """, nativeQuery = true)
+    int recomputeAllPoints();
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE `user` u
+            JOIN (
+                SELECT id,
+                       CASE WHEN COALESCE(points, 0) > 0
+                            THEN RANK() OVER (ORDER BY COALESCE(points, 0) DESC)
+                            ELSE 0
+                       END AS new_rank
+                FROM `user`
+            ) r ON r.id = u.id
+            SET u.`rank` = r.new_rank
+            WHERE COALESCE(u.`rank`, -1) <> r.new_rank
+            """, nativeQuery = true)
+    int recomputeAllRanks();
 
     // ── Source-of-truth totals for the nightly self-heal recompute ──
     // Sum of per-attempt earned points for every user (quizzes/tests).

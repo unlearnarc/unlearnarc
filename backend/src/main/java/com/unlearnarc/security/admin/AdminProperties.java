@@ -12,4 +12,6 @@ import org.springframework.stereotype.Component;
 public class AdminProperties {
     private String email;
     private String password;
+    /** When false the built-in admin login is refused and administrators must sign in with Combine. */
+    private boolean staticLoginEnabled = false;
 }

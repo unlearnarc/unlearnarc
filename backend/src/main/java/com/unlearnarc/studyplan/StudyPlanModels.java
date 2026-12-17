@@ -21,7 +21,8 @@ public final class StudyPlanModels {
     public record GenerateRequest(boolean replaceFuture) {}
     public record TaskView(String id, String topicId, String title, String courseName, String taskType,
         String activity, LocalDate scheduledDate, LocalDate originalLearningDate, int revisionInterval,
-        int estimatedMinutes, Instant completedAt, boolean available, String href, String noteId) {}
+        int estimatedMinutes, Instant completedAt, boolean available, String href, String noteId,
+        boolean topicCompleted, Double bestTopicScore) {}
     public record Summary(long completed, long remaining, int revisionCompletionRate, long activeTopics) {}
     public record Dashboard(Preferences preferences, String planId, int generationVersion, LocalDate today,
         List<TaskView> todayTasks, List<TaskView> overdueTasks, List<TaskView> weekTasks,

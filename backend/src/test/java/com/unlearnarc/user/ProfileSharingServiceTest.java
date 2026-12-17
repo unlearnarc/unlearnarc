@@ -22,7 +22,7 @@ class ProfileSharingServiceTest {
 
     @BeforeEach void setup() {
         user = User.builder().id("learner").name("Student").email("private@example.test")
-                .points(100L).currentStreak(5).longestStreak(8)
+                .focusOwnProgress(false).points(100L).currentStreak(5).longestStreak(8)
                 .lastActivityDate(LocalDate.now().minusDays(3)).build();
         when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
         when(users.lockForContestScoring(user.getId())).thenReturn(Optional.of(user));

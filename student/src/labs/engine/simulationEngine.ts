@@ -32,6 +32,9 @@ import type {
   TopologyNode,
   TopologyEdge,
   ComponentMetrics,
+  BottleneckKind,
+  RequestTrace,
+  TraceHop,
   LogEntry,
   SimulationEvent,
   StudentAction,
@@ -59,6 +62,18 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function makeId(): string {
   return Math.random().toString(36).slice(2, 10);
+}
+
+function computeBottleneck(ratios: Partial<Record<BottleneckKind, number>>): BottleneckKind {
+  let maxKind: BottleneckKind = 'healthy';
+  let maxVal = 0.75; // only flag a bottleneck once utilization >= 75%
+  for (const [k, v] of Object.entries(ratios)) {
+    if (typeof v === 'number' && v >= maxVal) {
+      maxVal = v;
+      maxKind = k as BottleneckKind;
+    }
+  }
+  return maxKind;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -202,35 +217,137 @@ export class SimulationEngine {
     // ── How much RPS each node passes downstream ──────────────────────────
     // "outputRps" = the per-second rate that this node sends to its children
     const outputRps: Record<string, number> = {};
+    const nodePayloadKb: Record<string, number> = {};
+    const nodeReadRatio: Record<string, number> = {};
+    const nodeRpsPerUser: Record<string, number> = {};
+    const nodeById = new Map(nodes.map(n => [n.id, n]));
 
     // ── Process in topological order ──────────────────────────────────────
     for (const nodeId of order) {
-      const node = nodes.find(n => n.id === nodeId);
+      const node = nodeById.get(nodeId);
       if (!node) continue;
       const ns = this.nodeStates.get(nodeId);
       if (!ns) continue;
 
-      // Compute arriving RPS = sum of upstream outputRps
+      // Compute arriving RPS = sum of routed upstream outputRps
       const ups = upstreams[nodeId] ?? [];
-      let arrivalRps: number;
+      let arrivalRps = 0;
+      let payloadKb = 32;
+      let readRatio = this.scenario.workload.readRatio;
+      let rpsPerUser = 0.5;
 
       if (ups.length === 0) {
         if (node.kind === 'client') {
-          // Client nodes generate their own traffic
           const cfg = node.config as Record<string, number>;
           arrivalRps = cfg['requestsPerSecond'] ?? this.scenario.workload.baseRequestsPerSecond;
+          payloadKb = cfg['payloadSizeKb'] ?? 32;
+          readRatio = cfg['readRatio'] ?? this.scenario.workload.readRatio;
+          const users = cfg['concurrentUsers'] ?? 0;
+          rpsPerUser = users > 0 ? Math.max(0.05, arrivalRps / users) : 0.5;
         } else {
-          // Disconnected non-client nodes receive no traffic —
-          // traffic must flow in through edges. This is topology-correct:
-          // a database sitting alone on the canvas should show 0 load.
+          // Disconnected non-client nodes receive no traffic
           arrivalRps = 0;
         }
       } else {
-        arrivalRps = ups.reduce((sum, uid) => sum + (outputRps[uid] ?? 0), 0);
+        let weightedPayload = 0;
+        let weightedRead = 0;
+        let weightedRpu = 0;
+
+        for (const uid of ups) {
+          const upNode = nodeById.get(uid);
+          const upOut = outputRps[uid] ?? 0;
+          if (!upNode || upOut <= 0) continue;
+
+          const upRead = nodeReadRatio[uid] ?? this.scenario.workload.readRatio;
+          const siblings = (downstreams[uid] ?? [])
+            .map(cid => nodeById.get(cid))
+            .filter((c): c is TopologyNode => !!c && c.kind !== 'monitoring');
+
+          let routed = upOut;
+
+          // 1. Load balancer / API gateway / DNS fan-out: split across backends
+          if (
+            (upNode.kind === 'load_balancer' || upNode.kind === 'dns' || upNode.kind === 'api_gateway') &&
+            siblings.length > 1
+          ) {
+            const healthySiblings = siblings.filter(s => !this.failedNodes.has(s.id));
+            const pool = healthySiblings.length > 0 ? healthySiblings : siblings;
+            routed = pool.some(s => s.id === nodeId) ? upOut / pool.length : 0;
+          }
+          // 2. Look-aside cache pattern: service wired to BOTH cache and database
+          else if (
+            (upNode.kind === 'service' || upNode.kind === 'api_gateway' || upNode.kind === 'worker') &&
+            siblings.some(s => s.kind === 'cache') &&
+            siblings.some(s => s.kind === 'database')
+          ) {
+            const cacheSiblings = siblings.filter(s => s.kind === 'cache');
+            const dbSiblings = siblings.filter(s => s.kind === 'database');
+            if (node.kind === 'cache') {
+              // Reads go to cache
+              routed = (upOut * upRead) / Math.max(cacheSiblings.length, 1);
+            } else if (node.kind === 'database') {
+              // DB receives writes + cache misses from upstream caches
+              let effectiveHit = 0;
+              const activeCaches = cacheSiblings.filter(c => !this.failedNodes.has(c.id));
+              if (activeCaches.length > 0) {
+                const cNode = activeCaches[0];
+                const cNs = this.nodeStates.get(cNode.id);
+                const cHits = cNs?.cacheHits ?? 0;
+                const cMisses = cNs?.cacheMisses ?? 0;
+                if (cHits + cMisses > 0) {
+                  effectiveHit = cHits / (cHits + cMisses);
+                } else {
+                  const cCfg = cNode.config as Record<string, number>;
+                  effectiveHit = clamp(cCfg['hitRatioTarget'] ?? 0.85, 0, 1);
+                }
+              }
+              const missAndWriteFraction = (1 - upRead) + upRead * (1 - effectiveHit);
+              routed = (upOut * missAndWriteFraction) / Math.max(dbSiblings.length, 1);
+            } else {
+              const otherSiblings = siblings.filter(s => s.kind !== 'cache' && s.kind !== 'database');
+              routed = upOut / Math.max(otherSiblings.length, 1);
+            }
+          }
+          // 3. Multiple identical backends (e.g. service -> db1 + db2 shards)
+          else if (siblings.length > 1) {
+            const sameKind = siblings.filter(s => s.kind === node.kind);
+            if (sameKind.length > 1) {
+              routed = upOut / sameKind.length;
+            }
+          }
+
+          // 4. Enforce edge link capacityHint (Mbps) if configured
+          const edge = edges.find(e => e.fromId === uid && e.toId === nodeId);
+          if (edge?.capacityHint && edge.capacityHint > 0) {
+            const upPayload = nodePayloadKb[uid] ?? 32;
+            const maxLinkRps = (edge.capacityHint * 1000) / Math.max(upPayload * 8, 1);
+            if (routed > maxLinkRps) {
+              routed = maxLinkRps;
+              if (this.simulationTime % 3000 < TICK_MS) {
+                this.log('warn', `🔗 Link ${upNode.label} → ${node.label} saturated (${edge.capacityHint} Mbps cap)`, nodeId);
+              }
+            }
+          }
+
+          arrivalRps += routed;
+          weightedPayload += routed * (nodePayloadKb[uid] ?? 32);
+          weightedRead += routed * upRead;
+          weightedRpu += routed * (nodeRpsPerUser[uid] ?? 0.5);
+        }
+
+        if (arrivalRps > 0) {
+          payloadKb = weightedPayload / arrivalRps;
+          readRatio = weightedRead / arrivalRps;
+          rpsPerUser = weightedRpu / arrivalRps;
+        }
       }
 
+      nodePayloadKb[nodeId] = payloadKb;
+      nodeReadRatio[nodeId] = readRatio;
+      nodeRpsPerUser[nodeId] = rpsPerUser;
+
       // ── Model the node ─────────────────────────────────────────────────
-      const out = this.modelNode(node, ns, arrivalRps, intervalSecs);
+      const out = this.modelNode(node, ns, arrivalRps, intervalSecs, payloadKb, readRatio, rpsPerUser);
       outputRps[nodeId] = out;
     }
   }
@@ -243,6 +360,9 @@ export class SimulationEngine {
     ns: NodeState,
     arrivalRps: number,
     intervalSecs: number,
+    payloadKb = 32,
+    readRatio = 0.75,
+    rpsPerUser = 0.5,
   ): number {
     const cfg = node.config as Record<string, number>;
 
@@ -255,6 +375,7 @@ export class SimulationEngine {
       ns.saturation      = 1.0;
       ns.errorRate       = 1.0;
       ns.avgLatencyMs    = 0;
+      ns.bottleneck      = 'failed';
       return 0; // nothing passes downstream
     }
     // Cache "failure" = cold-start (hitRatioTarget near 0) — handled inside the cache case below
@@ -264,12 +385,17 @@ export class SimulationEngine {
       // ── CLIENT ────────────────────────────────────────────────────────
       case 'client': {
         const rps = cfg['requestsPerSecond'] ?? this.scenario.workload.baseRequestsPerSecond;
-        ns.requestsIn      = rps * intervalSecs;
-        ns.requestsOut     = rps * intervalSecs;
-        ns.requestsDropped = 0;
-        ns.saturation      = 0.05;
-        ns.avgLatencyMs    = 2;
-        ns.errorRate       = 0;
+        const users = cfg['concurrentUsers'] ?? Math.round(rps / Math.max(rpsPerUser, 0.1));
+        const bwUsedMbps = (rps * payloadKb * 8) / 1000;
+        ns.requestsIn        = rps * intervalSecs;
+        ns.requestsOut       = rps * intervalSecs;
+        ns.requestsDropped   = 0;
+        ns.saturation        = 0.05;
+        ns.avgLatencyMs      = 2;
+        ns.errorRate         = 0;
+        ns.bandwidthUsedMbps = bwUsedMbps;
+        ns.bottleneck        = 'healthy';
+        ns.maxSupportedUsers = users;
         return rps; // generates this many RPS
       }
 
@@ -306,18 +432,25 @@ export class SimulationEngine {
 
       // ── LOAD BALANCER ─────────────────────────────────────────────────
       case 'load_balancer': {
-        const maxConns   = cfg['maxConnectionsPerBackend'] ?? 10000;
-        const arriving   = arrivalRps * intervalSecs;
-        const saturation = clamp(arriving / Math.max(maxConns, 1), 0, 1);
-        const dropped    = saturation > 0.95 ? arriving * (saturation - 0.95) * 15 : 0;
+        const maxConns     = cfg['maxConnectionsPerBackend'] ?? 10000;
+        const bwTotalMbps  = cfg['networkBandwidthMbps'] ?? 10000;
+        const bwUsedMbps   = (arrivalRps * payloadKb * 8) / 1000;
+        const arriving     = arrivalRps * intervalSecs;
+        const connSat      = clamp(arriving / Math.max(maxConns, 1), 0, 1);
+        const netSat       = clamp(bwUsedMbps / Math.max(bwTotalMbps, 1), 0, 1);
+        const saturation   = Math.max(connSat, netSat);
+        const dropped      = saturation > 0.95 ? arriving * (saturation - 0.95) * 15 : 0;
 
-        ns.requestsIn      = arriving;
-        ns.requestsOut     = arriving - dropped;
-        ns.requestsDropped = dropped;
-        ns.saturation      = saturation;
-        ns.avgLatencyMs    = 2 + saturation * 8 + this.rng.nextFloat(-1, 2);
-        ns.errorRate       = dropped > 0 ? dropped / Math.max(arriving, 1) : 0.001;
-        return arrivalRps - (dropped / intervalSecs);
+        ns.requestsIn        = arriving;
+        ns.requestsOut       = Math.max(0, arriving - dropped);
+        ns.requestsDropped   = dropped;
+        ns.saturation        = saturation;
+        ns.avgLatencyMs      = 2 + saturation * 8 + this.rng.nextFloat(-1, 2);
+        ns.errorRate         = dropped > 0 ? dropped / Math.max(arriving, 1) : 0.001;
+        ns.bandwidthUsedMbps  = bwUsedMbps;
+        ns.bandwidthTotalMbps = bwTotalMbps;
+        ns.bottleneck        = computeBottleneck({ connections: connSat, network: netSat });
+        return Math.max(0, arrivalRps - (dropped / intervalSecs));
       }
 
       // ── RATE LIMITER ──────────────────────────────────────────────────
@@ -342,73 +475,141 @@ export class SimulationEngine {
       case 'api_gateway':
       case 'service':
       case 'worker': {
-        const replicas   = Math.max(1, cfg['replicas'] ?? 1);
-        const maxRps     = (cfg['maxRequestsPerSecond'] ?? 500) * replicas;
-        const svcTime    = cfg['avgServiceTimeMs'] ?? 50;
-        const arriving   = arrivalRps * intervalSecs;
-        const capacity   = maxRps * intervalSecs;
-        const saturation = clamp(arriving / Math.max(capacity, 1), 0, 1);
+        const replicas     = Math.max(1, cfg['replicas'] ?? 1);
+        const cpuCores     = Math.max(1, cfg['cpuCores'] ?? 2);
+        const memPerRepMb  = Math.max(128, cfg['memoryMb'] ?? 1024);
+        const storageTotal = Math.max(1, cfg['storageGb'] ?? 50);
+        const bwPerRepMbps = Math.max(10, cfg['networkBandwidthMbps'] ?? 1000);
+
+        const baseMaxRps   = cfg['maxRequestsPerSecond'] ?? (cpuCores * 200);
+        const maxRps       = baseMaxRps * replicas;
+        const svcTime      = cfg['avgServiceTimeMs'] ?? 50;
+        const arriving     = arrivalRps * intervalSecs;
+        const capacity     = maxRps * intervalSecs;
+        const cpuSat       = clamp(arriving / Math.max(capacity, 1), 0, 1);
+
+        // Concurrent requests & RAM model: base OS/runtime (256 MB/rep) + ~4 MB per active request
+        const activeConns  = (arrivalRps / 1000) * svcTime;
+        const totalMemMb   = memPerRepMb * replicas;
+        const memUsedMb    = Math.min(totalMemMb * 1.15, 256 * replicas + activeConns * 4);
+        const memSat       = clamp(memUsedMb / Math.max(totalMemMb, 1), 0, 1);
+
+        // Network NIC / Internet speed model
+        const totalBwMbps  = bwPerRepMbps * replicas;
+        const bwUsedMbps   = (arrivalRps * payloadKb * 8) / 1000;
+        const netSat       = clamp(bwUsedMbps / Math.max(totalBwMbps, 1), 0, 1);
+
+        // Storage model (logs / temp buffers grow with traffic)
+        const prevDiskGb   = ns.storageUsedGb ?? 2;
+        const storageUsed  = Math.min(storageTotal, prevDiskGb + arrivalRps * (1 - readRatio) * intervalSecs * 0.00001);
+        const diskSat      = clamp(storageUsed / storageTotal, 0, 1);
+
+        const saturation   = clamp(Math.max(cpuSat, memSat, netSat, diskSat), 0, 1);
 
         // M/D/1 queue: queue factor explodes as saturation → 1
-        const queueFactor = saturation > 0.8 ? Math.pow(saturation, 5) * 30 : 0;
-        const latency     = svcTime * (1 + queueFactor) + this.rng.nextFloat(-5, 10);
-        const dropped     = saturation > 0.95
-          ? (arriving - capacity) * clamp((saturation - 0.95) * 20, 0, 1)
+        const queueFactor  = saturation > 0.8 ? Math.pow(saturation, 5) * 30 : 0;
+        const latency      = svcTime * (1 + queueFactor) + this.rng.nextFloat(-5, 10);
+        const dropped      = saturation > 0.95
+          ? Math.max(0, arriving - capacity * 0.95) * clamp((saturation - 0.95) * 20, 0, 1)
           : 0;
-        const errorRate   = saturation > 0.9 ? (saturation - 0.9) * 0.5 : 0.001;
+        const errorRate    = saturation > 0.9 ? (saturation - 0.9) * 0.5 : 0.001;
+        const bottleneck   = computeBottleneck({ cpu: cpuSat, memory: memSat, network: netSat, storage: diskSat });
 
-        ns.requestsIn      = arriving;
-        ns.requestsOut     = Math.max(0, arriving - dropped);
-        ns.requestsDropped = dropped;
-        ns.saturation      = saturation;
-        ns.queueDepth      = Math.round(queueFactor * replicas * 5);
-        ns.avgLatencyMs    = Math.max(1, latency);
-        ns.errorRate       = errorRate;
-        ns.connections     = Math.round(saturation * (cfg['maxConcurrentRequests'] ?? 200));
-        ns.maxConnections  = (cfg['maxConcurrentRequests'] ?? 200) * replicas;
+        // Estimate max users this component can sustain at current spec
+        const memMaxRps    = Math.max(1, ((totalMemMb - 256 * replicas) / 4) * (1000 / Math.max(svcTime, 1)));
+        const netMaxRps    = Math.max(1, (totalBwMbps * 1000) / Math.max(payloadKb * 8, 1));
+        const maxSustainedRps = Math.min(maxRps, memMaxRps, netMaxRps);
+
+        ns.requestsIn         = arriving;
+        ns.requestsOut        = Math.max(0, arriving - dropped);
+        ns.requestsDropped    = dropped;
+        ns.saturation         = saturation;
+        ns.cpuUtilization     = cpuSat;
+        ns.memoryUsedMb       = Math.round(memUsedMb);
+        ns.memoryTotalMb      = totalMemMb;
+        ns.storageUsedGb      = Number(storageUsed.toFixed(2));
+        ns.storageTotalGb     = storageTotal;
+        ns.bandwidthUsedMbps  = Number(bwUsedMbps.toFixed(1));
+        ns.bandwidthTotalMbps = totalBwMbps;
+        ns.bottleneck         = bottleneck;
+        ns.maxSupportedUsers  = Math.max(1, Math.round(maxSustainedRps / Math.max(rpsPerUser, 0.1)));
+        ns.queueDepth         = Math.round(queueFactor * replicas * 5);
+        ns.avgLatencyMs       = Math.max(1, latency);
+        ns.errorRate          = errorRate;
+        ns.connections        = Math.round(saturation * (cfg['maxConcurrentRequests'] ?? 200));
+        ns.maxConnections     = (cfg['maxConcurrentRequests'] ?? 200) * replicas;
 
         if (saturation > 0.95 && this.simulationTime % 2000 < TICK_MS) {
-          this.log('warn', `⚠ ${node.label}: CPU at ${Math.round(saturation * 100)}% — requests queuing`, node.id);
+          this.log('warn', `⚠ ${node.label}: ${bottleneck.toUpperCase()} at ${Math.round(saturation * 100)}% — requests queuing`, node.id);
         }
         const passThrough = arrivalRps - (dropped / intervalSecs);
         return Math.max(0, passThrough);
       }
 
-      // ── CACHE ─────────────────────────────────────────────────────────
+      // ── CACHE (Redis) ─────────────────────────────────────────────────
       // Cache intercepts reads. Cache misses (+ all writes) pass through.
       case 'cache': {
-        const hitTarget  = clamp(cfg['hitRatioTarget'] ?? 0.85, 0, 1);
-        const warmupSecs = cfg['warmupSeconds'] ?? 30;
-        const maxSizeMB  = (cfg['maxSizeBytes'] ?? 1073741824) / (1024 * 1024);
+        const hitTarget    = clamp(cfg['hitRatioTarget'] ?? 0.85, 0, 1);
+        const warmupSecs   = cfg['warmupSeconds'] ?? 30;
+        const maxSizeMB    = cfg['memoryMb'] ?? ((cfg['maxSizeBytes'] ?? 1073741824) / (1024 * 1024));
+        const maxRps       = cfg['maxRequestsPerSecond'] ?? 50000;
+        const bwTotalMbps  = cfg['networkBandwidthMbps'] ?? 2000;
+        const baseLatMs    = cfg['avgLatencyMs'] ?? 0.8;
 
-        // If the node is in failedNodes or hitRatioTarget is tiny (≤0.02),
-        // treat cache as effectively cold — warmupFactor stays near 0.
-        // This makes "Cache Flush" actually visible: hitRatio drops to near 0.
         const isCold = this.failedNodes.has(node.id) || hitTarget <= 0.02;
         const warmupFactor = isCold
-          ? 0.01  // essentially cold — 1% hit rate regardless of time
+          ? 0.01
           : Math.min(1, (this.simulationTime / 1000) / Math.max(warmupSecs, 1));
-        const hitRatio = hitTarget * warmupFactor;
 
-        const readRatio  = this.scenario.workload.readRatio;
-        const arriving   = arrivalRps * intervalSecs;
+        // Memory pressure: working set grows with RPS; if > RAM, evictions lower hit ratio
+        const workingSetMb = Math.min(maxSizeMB * 1.25, 64 + arrivalRps * 0.15);
+        const memSat       = clamp(workingSetMb / Math.max(maxSizeMB, 64), 0, 1);
+        const policy       = String((node.config as Record<string, unknown>)['evictionPolicy'] ?? 'lru');
+        const policyFactor = policy === 'lfu' ? 2.2 : policy === 'fifo' ? 5.5 : 3.8;
+        const evictionPenalty = memSat > 0.85 ? clamp(1 - (memSat - 0.85) * policyFactor, 0.25, 1) : 1;
+
+        // Cache Stampede: short TTL under heavy traffic without stampedeProtection causes periodic miss spikes
+        const ttlSecs      = Math.max(1, cfg['ttlSeconds'] ?? 300);
+        const hasMutex     = Boolean((node.config as Record<string, unknown>)['stampedeProtection']);
+        const stampedeWindow = !hasMutex && ttlSecs <= 15 && arrivalRps > 400 && ((this.simulationTime / 1000) % ttlSecs) < 1.2;
+        const stampedeFactor = stampedeWindow ? 0.5 : 1;
+        if (stampedeWindow && this.simulationTime % 3000 < TICK_MS) {
+          this.log('warn', `⚡ ${node.label}: Cache Stampede on TTL=${ttlSecs}s expiry — enable Stampede Protection or raise TTL`, node.id);
+        }
+
+        const hitRatio     = hitTarget * warmupFactor * evictionPenalty * stampedeFactor;
+
+        const arriving     = arrivalRps * intervalSecs;
         const readArrivals = arriving * readRatio;
         const writeArrivals = arriving * (1 - readRatio);
 
-        const hits   = readArrivals * hitRatio;
-        const misses = readArrivals * (1 - hitRatio);
-        // Cache serves all requests; only misses + writes go downstream
-        const passThrough = misses + writeArrivals;
+        const hits         = readArrivals * hitRatio;
+        const misses       = readArrivals * (1 - hitRatio);
+        const passThrough  = misses + writeArrivals;
 
-        ns.requestsIn      = arriving;
-        ns.requestsOut     = arriving; // cache responds to all (hits instantly, misses proxied)
-        ns.requestsDropped = 0;
-        ns.cacheHits       = hits;
-        ns.cacheMisses     = misses;
-        // Saturation based on memory usage (rough estimate)
-        ns.saturation  = clamp(arriving * svcTimeEstimate(node.kind) / Math.max(maxSizeMB * 10, 1), 0, 0.6);
-        ns.avgLatencyMs = isCold ? 1 : 0.5 + this.rng.nextFloat(0, 0.5);
-        ns.errorRate   = 0;
+        const cpuSat       = clamp(arrivalRps / Math.max(maxRps, 1), 0, 1);
+        const bwUsedMbps   = (arrivalRps * payloadKb * 8) / 1000;
+        const netSat       = clamp(bwUsedMbps / Math.max(bwTotalMbps, 1), 0, 1);
+        const saturation   = clamp(Math.max(cpuSat, memSat * 0.85, netSat), 0, 1);
+
+        const netMaxRps    = (bwTotalMbps * 1000) / Math.max(payloadKb * 8, 1);
+        const maxSustained = Math.min(maxRps, netMaxRps);
+
+        ns.requestsIn         = arriving;
+        ns.requestsOut        = arriving;
+        ns.requestsDropped    = 0;
+        ns.cacheHits          = hits;
+        ns.cacheMisses        = misses;
+        ns.saturation         = saturation;
+        ns.cpuUtilization     = cpuSat;
+        ns.memoryUsedMb       = Math.round(workingSetMb);
+        ns.memoryTotalMb      = Math.round(maxSizeMB);
+        ns.bandwidthUsedMbps  = Number(bwUsedMbps.toFixed(1));
+        ns.bandwidthTotalMbps = bwTotalMbps;
+        ns.bottleneck         = computeBottleneck({ cpu: cpuSat, memory: memSat, network: netSat });
+        ns.maxSupportedUsers  = Math.max(1, Math.round(maxSustained / Math.max(rpsPerUser, 0.1)));
+        ns.avgLatencyMs       = isCold ? 1 : baseLatMs + saturation * 2 + this.rng.nextFloat(0, 0.5);
+        ns.errorRate          = 0;
 
         if (warmupFactor < 0.5 && arrivalRps > 100 && this.simulationTime % 3000 < TICK_MS) {
           this.log('info',
@@ -418,50 +619,95 @@ export class SimulationEngine {
             node.id,
           );
         }
-        // Pass through only the cache misses and writes
         return (passThrough / intervalSecs);
       }
 
       // ── DATABASE ──────────────────────────────────────────────────────
       case 'database': {
-        const maxConn    = Math.max(1, cfg['maxConnections'] ?? 100);
-        const queryTime  = cfg['avgQueryTimeMs'] ?? 20;
-        const arriving   = arrivalRps * intervalSecs;
+        const rawMaxConn   = Math.max(1, cfg['maxConnections'] ?? 100);
+        const hasPooler    = Boolean((node.config as Record<string, unknown>)['connectionPooler']);
+        const maxConn      = hasPooler ? rawMaxConn * 3 : rawMaxConn;
+        const isIndexed    = (node.config as Record<string, unknown>)['indexedQueries'] !== false;
+        const baseQueryMs  = cfg['avgQueryTimeMs'] ?? 20;
+        const memoryMb     = Math.max(256, cfg['memoryMb'] ?? 8192);
+        const storageTotal = Math.max(1, cfg['storageGb'] ?? 100);
+        const diskIops     = Math.max(100, cfg['diskIops'] ?? 3000);
+        const bwTotalMbps  = Math.max(10, cfg['networkBandwidthMbps'] ?? 1000);
+        const arriving     = arrivalRps * intervalSecs;
 
-        // Each query holds a connection for ~queryTime ms
-        // Concurrent connections = arriving_per_ms * queryTime
+        // Buffer-pool RAM penalty + unindexed full-table scan penalty + optional pooler overhead
+        const ramPenalty   = memoryMb < 2048 ? clamp(2048 / memoryMb, 1, 2.5) : 1;
+        const indexPenalty = isIndexed ? 1 : 6;
+        const queryTime    = baseQueryMs * ramPenalty * indexPenalty + (hasPooler ? 1 : 0);
+
         const concurrentConns = clamp(
           (arrivalRps / 1000) * queryTime,
           0,
           maxConn * 2,
         );
-        const saturation = clamp(concurrentConns / maxConn, 0, 1);
+        const connSat      = clamp(concurrentConns / maxConn, 0, 1);
+
+        // Disk IOPS & Storage growth (unindexed queries scan 4× more pages)
+        const iopsUsed     = arrivalRps * ((1 - readRatio) + 0.25 * readRatio) * (isIndexed ? 1 : 4);
+        const iopsSat      = clamp(iopsUsed / diskIops, 0, 1);
+        const prevDiskGb   = ns.storageUsedGb ?? 5;
+        const storageUsed  = Math.min(storageTotal, prevDiskGb + arrivalRps * (1 - readRatio) * intervalSecs * 0.00005);
+        const diskSat      = clamp(storageUsed / storageTotal, 0, 1);
+
+        // Memory usage (buffer pool + per-connection overhead ~8 MB)
+        const memUsedMb    = Math.min(memoryMb * 1.1, memoryMb * 0.45 + concurrentConns * 8);
+        const memSat       = clamp(memUsedMb / memoryMb, 0, 1);
+
+        // Network NIC saturation
+        const bwUsedMbps   = (arrivalRps * payloadKb * 8) / 1000;
+        const netSat       = clamp(bwUsedMbps / bwTotalMbps, 0, 1);
+
+        const saturation   = clamp(Math.max(connSat, iopsSat, netSat, diskSat, memSat * 0.9), 0, 1);
 
         // Queue builds when saturation > 1; latency explodes
-        const overload    = Math.max(0, concurrentConns - maxConn);
-        const queueFactor = overload > 0 ? Math.pow(overload / maxConn, 2) * 20 : 0;
-        const latency     = queryTime * (1 + queueFactor) + this.rng.nextFloat(0, queryTime * 0.2);
+        const overload     = Math.max(0, concurrentConns - maxConn);
+        const queueFactor  = overload > 0 ? Math.pow(overload / maxConn, 2) * 20 : 0;
+        const latency      = queryTime * (1 + queueFactor) + this.rng.nextFloat(0, queryTime * 0.2);
 
-        const dropped  = saturation > 0.95 ? arriving * (saturation - 0.95) * 12 : 0;
-        const errorRate = saturation > 0.9 ? (saturation - 0.9) * 0.4 : 0.001;
+        const dropped      = saturation > 0.95 ? arriving * (saturation - 0.95) * 12 : 0;
+        const errorRate    = saturation > 0.9 ? (saturation - 0.9) * 0.4 : 0.001;
+        const bottleneck   = computeBottleneck({
+          connections: connSat,
+          memory: memSat,
+          network: netSat,
+          storage: Math.max(diskSat, iopsSat),
+        });
 
-        ns.requestsIn      = arriving;
-        ns.requestsOut     = Math.max(0, arriving - dropped);
-        ns.requestsDropped = dropped;
-        ns.connections     = Math.min(Math.round(concurrentConns), maxConn);
-        ns.maxConnections  = maxConn;
-        ns.saturation      = clamp(saturation, 0, 1);
-        ns.avgLatencyMs    = latency;
-        ns.errorRate       = errorRate;
-        ns.queueDepth      = Math.round(overload);
+        const connMaxRps   = (maxConn * 1000) / Math.max(queryTime, 1);
+        const netMaxRps    = (bwTotalMbps * 1000) / Math.max(payloadKb * 8, 1);
+        const maxSustained = Math.min(connMaxRps, netMaxRps, diskIops);
+
+        ns.requestsIn         = arriving;
+        ns.requestsOut        = Math.max(0, arriving - dropped);
+        ns.requestsDropped    = dropped;
+        ns.connections        = Math.min(Math.round(concurrentConns), maxConn);
+        ns.maxConnections     = maxConn;
+        ns.saturation         = saturation;
+        ns.cpuUtilization     = clamp(connSat * 0.8 + iopsSat * 0.2, 0, 1);
+        ns.memoryUsedMb       = Math.round(memUsedMb);
+        ns.memoryTotalMb      = memoryMb;
+        ns.storageUsedGb      = Number(storageUsed.toFixed(2));
+        ns.storageTotalGb     = storageTotal;
+        ns.bandwidthUsedMbps  = Number(bwUsedMbps.toFixed(1));
+        ns.bandwidthTotalMbps = bwTotalMbps;
+        ns.bottleneck         = bottleneck;
+        ns.maxSupportedUsers  = Math.max(1, Math.round(maxSustained / Math.max(rpsPerUser, 0.1)));
+        ns.avgLatencyMs       = latency;
+        ns.errorRate          = errorRate;
+        ns.queueDepth         = Math.round(overload);
 
         if (cfg['replicationEnabled']) {
-          const writeRps = arrivalRps * (1 - this.scenario.workload.readRatio);
+          const writeRps = arrivalRps * (1 - readRatio);
           ns.replicationLagMs = clamp(writeRps * 0.5, 0, 500) + this.rng.nextFloat(0, 40);
         }
 
         if (saturation > 0.85 && this.simulationTime % 2500 < TICK_MS) {
-          this.log('warn', `🗄 ${node.label}: pool ${Math.round(saturation * 100)}% · latency ${Math.round(latency)}ms`, node.id);
+          this.log('warn', `🗄 ${node.label}: ${bottleneck.toUpperCase()} ${Math.round(saturation * 100)}% · latency ${Math.round(latency)}ms`, node.id);
         }
         const passThrough = (arriving - dropped) / intervalSecs;
         return Math.max(0, passThrough);
@@ -843,6 +1089,9 @@ export class SimulationEngine {
         const edge = action.payload['edge'] as TopologyEdge;
         if (edge && !this.liveEdges.some(e => e.fromId === edge.fromId && e.toId === edge.toId)) {
           this.liveEdges.push({ ...edge });
+          const fromLabel = this.liveNodes.find(n => n.id === edge.fromId)?.label ?? edge.fromId;
+          const toLabel   = this.liveNodes.find(n => n.id === edge.toId)?.label ?? edge.toId;
+          this.log('info', `🔗 Connected ${fromLabel} → ${toLabel}`, edge.fromId);
         }
         break;
       }
@@ -900,6 +1149,85 @@ export class SimulationEngine {
     }
   }
 
+  // ── End-to-End Request Trace ──────────────────────────────────────────────
+
+  private computeTraces(): RequestTrace[] {
+    const clients = this.liveNodes.filter(n => n.kind === 'client');
+    if (clients.length === 0) return [];
+
+    const nodeById = new Map(this.liveNodes.map(n => [n.id, n]));
+    const outEdges = new Map<string, string[]>();
+    for (const e of this.liveEdges) {
+      const list = outEdges.get(e.fromId) ?? [];
+      list.push(e.toId);
+      outEdges.set(e.fromId, list);
+    }
+
+    const traces: RequestTrace[] = [];
+    const MAX_TRACES = 6;
+
+    const dfs = (path: TopologyNode[], visited: Set<string>) => {
+      if (traces.length >= MAX_TRACES) return;
+      const tail = path[path.length - 1];
+      const nextIds = (outEdges.get(tail.id) ?? []).filter(
+        id => !visited.has(id) && nodeById.get(id)?.kind !== 'monitoring',
+      );
+
+      if (nextIds.length === 0 || path.length >= 10) {
+        if (path.length < 2) return;
+        const hops: TraceHop[] = path.map(n => {
+          const m = this.nodeStates.get(n.id);
+          return {
+            nodeId: n.id,
+            label: n.label,
+            kind: n.kind,
+            latencyMs: Number((m?.avgLatencyMs ?? 0).toFixed(1)),
+            saturation: m?.saturation ?? 0,
+            bottleneck: m?.bottleneck,
+            note: n.kind === 'cache' && m && ((m.cacheHits ?? 0) + (m.cacheMisses ?? 0)) > 0
+              ? `${Math.round(((m.cacheHits ?? 0) / ((m.cacheHits ?? 0) + (m.cacheMisses ?? 0))) * 100)}% hit`
+              : undefined,
+          };
+        });
+        const totalLatencyMs = Number(hops.reduce((s, h) => s + h.latencyMs, 0).toFixed(1));
+        const maxSat = Math.max(...hops.map(h => h.saturation), 0);
+        const p95LatencyMs = Number((totalLatencyMs * (1 + maxSat * 1.8)).toFixed(1));
+        const successRate = hops.reduce((acc, h) => {
+          const err = this.nodeStates.get(h.nodeId)?.errorRate ?? 0;
+          return acc * (1 - clamp(err, 0, 1));
+        }, 1);
+        const leafMetrics = this.nodeStates.get(tail.id);
+        const throughputRps = Math.round((leafMetrics?.requestsOut ?? 0) / (TICK_MS / 1000));
+
+        traces.push({
+          id: path.map(n => n.id).join('->'),
+          pathLabel: path.map(n => n.label).join(' → '),
+          hops,
+          totalLatencyMs,
+          p95LatencyMs,
+          successRate,
+          throughputRps,
+        });
+        return;
+      }
+
+      for (const nid of nextIds) {
+        const nextNode = nodeById.get(nid);
+        if (!nextNode) continue;
+        visited.add(nid);
+        path.push(nextNode);
+        dfs(path, visited);
+        path.pop();
+        visited.delete(nid);
+      }
+    };
+
+    for (const c of clients) {
+      dfs([c], new Set([c.id]));
+    }
+    return traces;
+  }
+
   // ── Snapshot ──────────────────────────────────────────────────────────────
 
   snapshot(status: SimulationState['status']): SimulationState {
@@ -917,6 +1245,7 @@ export class SimulationEngine {
         schemaVersion: this.scenario.initialTopology.schemaVersion,
       },
       metrics,
+      traces:          this.computeTraces(),
       logs:            [...this.logs],
       events:          [...this.pendingEvents.slice(0, MAX_EVENTS_STORED)],
       activeIncidents: [...this.activeIncidents],

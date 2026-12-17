@@ -17,12 +17,18 @@ public class DailyLearningProfile {
     private final ObjectMapper json;
     private final DailyQuizRules rules;
     private final Clock clock;
-    public record TopicInfo(String id, String name, String course, Instant learned) {}
+    private final com.unlearnarc.enrollment.service.LearningProgressService progress;
+    public record TopicInfo(String id, String name, String course, Instant learned, boolean completed, Double bestScore) {}
     public record Profile(Map<String,TopicInfo> topics, Map<String,Evidence> evidence,
         Set<String> learned, List<Candidate> candidates, Map<String,Question> questions, List<String> notices) {}
 
     public Profile load(String user, LocalDate date, ZoneId zone) {
+        return load(user, date, zone, false);
+    }
+
+    public Profile load(String user, LocalDate date, ZoneId zone, boolean enrolledEasy) {
         List<String> notices = new ArrayList<>();
+        if (enrolledEasy) notices.add("Starter practice uses easy questions from beginner topics in your enrolled courses. It does not mark lessons as completed.");
         // Only results linked to this student; EXISTS prevents duplicate join rows inflating evidence.
         List<TestResult> results = em.createQuery("select r from TestResult r where exists (select a.id from UserTestAttempt a where a.testId=r.id and a.userId=:u) order by r.createdAt desc, r.id",TestResult.class)
             .setParameter("u",user).setMaxResults(1000).getResultList();
@@ -91,17 +97,28 @@ public class DailyLearningProfile {
             .setParameter("historyCourses",historicalCourses.isEmpty()?Set.of(""):historicalCourses)
             .setParameter("learned",learned.isEmpty()?Set.of(""):learned.keySet()).getResultList();
         Map<String,TopicInfo> topics = new HashMap<>();
-        scope.forEach(t->topics.put((String)t[0],new TopicInfo((String)t[0],(String)t[1],(String)t[2],learned.get((String)t[0]))));
+        Set<String> courseIds = new HashSet<>();
+        scope.forEach(t -> courseIds.add((String)t[2]));
+        Map<String, com.unlearnarc.enrollment.dto.CourseProgressResponse.TopicProgress> completion = new HashMap<>();
+        progress.forCourses(user, courseIds).values().forEach(c -> c.topics().forEach(t -> completion.put(t.topicId(), t)));
+        scope.forEach(t -> {
+            var status = completion.get((String)t[0]);
+            topics.put((String)t[0], new TopicInfo((String)t[0], (String)t[1], (String)t[2], learned.get((String)t[0]),
+                status != null && status.completed(), status == null ? null : status.bestScore()));
+        });
         Map<String,Evidence> evidence = new HashMap<>();
         topics.forEach((id,t)->evidence.put(id,rules.evidence(id,events,t.learned(),date,zone)));
         List<Object[]> eligible = topics.isEmpty()?List.of():em.createQuery("""
             select q,m.topicId from Question q,QuestionPool p,TopicPoolMapping m,Topic t,Course course where
             q.poolId=p.id and m.poolId=p.id and m.topicId=t.id and t.courseId=course.id and m.topicId in :ts
             and p.isActive=true and q.isActive=true and q.difficulty is not null
-            and (m.topicId in :studied or exists (select policy.poolId from DailyPoolPolicy policy where policy.poolId=p.id and (policy.generalDiagnostic=true or policy.introductory=true)))
+            and ((:enrolledEasy=false and (m.topicId in :studied or exists (select policy.poolId from DailyPoolPolicy policy where policy.poolId=p.id and (policy.generalDiagnostic=true or policy.introductory=true))))
+                or (:enrolledEasy=true and t.level=com.unlearnarc.topic.entity.Topic.TopicLevel.BEGINNER
+                    and q.difficulty=com.unlearnarc.quspool.entity.Question.Difficulty.EASY
+                    and exists (select enrollment.id from EnrolledCourse enrollment where enrollment.userId=:u and enrollment.courseId=t.courseId)))
             and not exists (select m2.id from TopicPoolMapping m2 where m2.poolId=m.poolId and m2.topicId<>m.topicId)
             order by q.id
-            """,Object[].class).setParameter("ts",topics.keySet())
+            """,Object[].class).setParameter("ts",topics.keySet()).setParameter("enrolledEasy",enrolledEasy).setParameter("u",user)
             .setParameter("studied",learned.isEmpty()&&historicalTopics.isEmpty()?Set.of(""):union(learned.keySet(),historicalTopics))
             .setMaxResults(5000).getResultList();
         Map<String,Question> questions=new LinkedHashMap<>(); List<Candidate> candidates=new ArrayList<>();

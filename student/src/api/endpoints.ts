@@ -79,6 +79,14 @@ export const enrollmentAPI = {
   enroll:    (courseId: string) => api.post(`/enrollments/course/${courseId}`),
   /** Server-derived course and topic quiz mastery for the current learner. */
   progress: (courseId: string) => api.get(`/enrollments/course/${courseId}/progress`),
+  /** One bulk response: enrolled course tree and the current learner's topic stats. */
+  mindMap: (courseId: string) => api.get(`/enrollments/course/${courseId}/mind-map`),
+  /** Mark or unmark a topic as completed by the learner. */
+  setTopicCompletion: (topicId: string, completed: boolean) =>
+    api.put(`/enrollments/topics/${topicId}/completion`, { completed }),
+  /** Mark or unmark all topics in a course as completed by the learner. */
+  setCourseCompletion: (courseId: string, completed: boolean) =>
+    api.put(`/enrollments/course/${courseId}/completion`, { completed }),
   /** Stop learning a course. */
   unenroll:  (courseId: string) => api.delete(`/enrollments/course/${courseId}`),
 };
@@ -140,7 +148,12 @@ export const testAPI = {
 
 // ── User Auth ────────────────────────────────────────────────────────────────
 export const userAuthAPI = {
+  // /** Trades a Combine IAM access token for an UnlearnArc session. */
+  // iamSignIn: (accessToken: string)   => api.post('/user-auth/iam', { accessToken }),
   me:      ()                         => api.get('/user-auth/me'),
+  updateLearningPreferences: (focusOwnProgress: boolean) => api.put('/user-auth/me/learning-preferences', { focusOwnProgress }),
+  learningDays: () => api.get('/user-auth/me/learning-days'),
+  saveLearningDay: (restDay: boolean, reflection: string) => api.put('/user-auth/me/learning-days/today', { restDay, reflection }),
   refresh: (refreshToken: string)     => api.post('/user-auth/refresh', { refreshToken }),
   /** Set/update the authenticated user's region (feeds the region leaderboard). */
   updateRegion: (region: string)      => api.patch('/user-auth/me/region', { region }),

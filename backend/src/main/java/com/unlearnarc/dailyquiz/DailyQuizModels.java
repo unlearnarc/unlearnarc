@@ -13,7 +13,8 @@ public final class DailyQuizModels {
     public record SessionView(String id,LocalDate learningDate,String timeZone,String status,String ruleVersion,
         Instant generatedAt,Instant startedAt,Instant submittedAt,int correctCount,int incorrectCount,
         List<ItemView> questions,List<String> notices) {}
-    public record Insight(String topicId,String name,String href,DailyQuizRules.Evidence evidence,String recommendation) {}
+    public record Insight(String topicId,String name,String href,DailyQuizRules.Evidence evidence,String recommendation,
+        boolean completed,Double bestScore) {}
     public record PolicyRequest(boolean generalDiagnostic,boolean introductory) {}
     public record Quality(String poolId,String name,long activeQuestions,long missingExplanation,long invalidKeys,long topicMappings,boolean generalDiagnostic,boolean introductory) {}
 }

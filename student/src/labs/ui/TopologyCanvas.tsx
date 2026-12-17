@@ -242,6 +242,35 @@ interface NodeCardProps {
   y: number;
   onPortDown: (nodeId: string, ax: number, ay: number, e: React.PointerEvent) => void;
 }
+function formatNodeSpec(node: TopologyNode): string {
+  const c = node.config as Record<string, number>;
+  if (node.kind === 'client') {
+    const u = c['concurrentUsers'] ?? Math.round((c['requestsPerSecond'] ?? 100) * 2);
+    const r = c['requestsPerSecond'] ?? 100;
+    return `${u >= 1000 ? (u / 1000).toFixed(1) + 'k' : u} users · ${r}/s`;
+  }
+  if (node.kind === 'service' || node.kind === 'api_gateway' || node.kind === 'worker') {
+    const cpu = c['cpuCores'] ?? 2;
+    const ram = c['memoryMb'] ? (c['memoryMb'] >= 1024 ? `${Math.round(c['memoryMb'] / 1024)}G` : `${c['memoryMb']}M`) : '1G';
+    const disk = c['storageGb'] ? `${c['storageGb']}G` : '';
+    const bw = c['networkBandwidthMbps'] ? (c['networkBandwidthMbps'] >= 1000 ? `${(c['networkBandwidthMbps'] / 1000).toFixed(0)}Gbps` : `${c['networkBandwidthMbps']}M`) : '';
+    return [ `${cpu}c`, ram, disk, bw ].filter(Boolean).join(' · ');
+  }
+  if (node.kind === 'database' || node.kind === 'read_replica') {
+    const ram = c['memoryMb'] ? (c['memoryMb'] >= 1024 ? `${Math.round(c['memoryMb'] / 1024)}G` : `${c['memoryMb']}M`) : '';
+    const disk = c['storageGb'] ? `${c['storageGb']}G` : '';
+    const conn = c['maxConnections'] ? `${c['maxConnections']}c` : '';
+    return [ ram, disk, conn ].filter(Boolean).join(' · ') || 'hover port to connect';
+  }
+  if (node.kind === 'cache') {
+    const mb = c['memoryMb'] ?? Math.round((c['maxSizeBytes'] ?? 1073741824) / (1024 * 1024));
+    const ram = mb >= 1024 ? `${(mb / 1024).toFixed(0)}G RAM` : `${mb}M RAM`;
+    const hit = Math.round((c['hitRatioTarget'] ?? 0.85) * 100);
+    return `${ram} · ${hit}% hit`;
+  }
+  return 'hover port to connect';
+}
+
 const NodeCard = memo(({ node, metrics, selected, hovered, dragging, wireSrc, showPorts, x, y, onPortDown }: NodeCardProps) => {
   const meta   = KIND_META[node.kind as ComponentKind] ?? KIND_META['service'];
   const Icon   = KIND_ICONS[node.kind as ComponentKind] ?? KIND_ICONS['service'];
@@ -329,9 +358,12 @@ const NodeCard = memo(({ node, metrics, selected, hovered, dragging, wireSrc, sh
             height={5} rx={2.5} fill={hColor}
             style={{ transition: 'width 0.3s', pointerEvents: 'none' }} />
           <text x={10} y={74} fontSize={8.5} dominantBaseline="middle"
-            fill="var(--ua-text-muted,#94A3B8)"
+            fill={metrics.bottleneck && metrics.bottleneck !== 'healthy' ? '#EF4444' : 'var(--ua-text-muted,#94A3B8)'}
+            fontWeight={metrics.bottleneck && metrics.bottleneck !== 'healthy' ? 700 : 400}
             style={{ userSelect: 'none', pointerEvents: 'none' }}>
-            {Math.round(sat * 100)}% · {Math.round(metrics.avgLatencyMs)}ms
+            {metrics.bottleneck && metrics.bottleneck !== 'healthy'
+              ? `${metrics.bottleneck.toUpperCase()} ${Math.round(sat * 100)}%`
+              : `${Math.round(sat * 100)}% · ${Math.round(metrics.avgLatencyMs)}ms`}
           </text>
           <text x={NW - 10} y={74} fontSize={8.5} textAnchor="end" dominantBaseline="middle"
             fill="var(--ua-text-muted,#94A3B8)"
@@ -340,10 +372,10 @@ const NodeCard = memo(({ node, metrics, selected, hovered, dragging, wireSrc, sh
           </text>
         </>
       ) : (
-        <text x={NW / 2} y={72} fontSize={9} textAnchor="middle" dominantBaseline="middle"
+        <text x={NW / 2} y={72} fontSize={8.5} textAnchor="middle" dominantBaseline="middle"
           fill="var(--ua-text-muted,#94A3B8)"
           style={{ userSelect: 'none', pointerEvents: 'none' }}>
-          hover port to connect
+          {formatNodeSpec(node)}
         </text>
       )}
 
@@ -894,6 +926,27 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           scroll=zoom · drag node=move · drag canvas=pan · hover port(+)→drag=connect · hover wire→click ✕ Remove · Del=delete
         </text>
       </svg>
+
+      {/* Empty canvas guide */}
+      {topology.nodes.length === 0 && (
+        <div style={{
+          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          pointerEvents: 'none', padding: 24,
+        }}>
+          <div style={{
+            maxWidth: 420, textAlign: 'center', padding: '20px 24px', borderRadius: 16,
+            background: 'var(--ua-surface)', border: '1.5px dashed var(--ua-border)',
+            boxShadow: '0 4px 20px rgba(0,0,0,0.06)',
+          }}>
+            <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--ua-text-primary)', margin: '0 0 6px' }}>
+              Blank HLD Canvas
+            </p>
+            <p style={{ fontSize: 11.5, color: 'var(--ua-text-muted)', margin: 0, lineHeight: 1.5 }}>
+              Click or drag <strong>Users / Load</strong>, <strong>App Server</strong>, <strong>Database</strong>, or <strong>Redis Cache</strong> from the left palette. Hover a node&apos;s edge port (+) to wire them together, tune RAM/Storage/Network in the Inspector, and press <strong>Run</strong>.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Zoom controls */}
       <ZoomControls zoom={zoom}

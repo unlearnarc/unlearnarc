@@ -6,5 +6,5 @@ import java.util.List;
 public record CourseProgressResponse(
         String courseId, boolean enrolled, boolean completed, int progressPercent,
         int totalTopics, int completedTopics, Double bestCourseScore, List<TopicProgress> topics) {
-    public record TopicProgress(String topicId, String topicName, boolean completed, Double bestScore) {}
+    public record TopicProgress(String topicId, String topicName, boolean completed, Double bestScore, boolean manuallyCompleted) {}
 }

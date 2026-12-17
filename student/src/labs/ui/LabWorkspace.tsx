@@ -19,14 +19,20 @@ import {
   Siren, FlaskConical, AlertTriangle, Activity, Zap, RefreshCw,
   Server, Database, HardDrive, Layers, Sliders,
   Save, Upload, Download, FolderOpen, Check, X, Pencil,
+  Cpu, Wifi, Users, Compass, TrendingUp, CheckCircle,
 } from 'lucide-react';
+import { SANDBOX_PRESETS } from '../scenarios/blankSandbox';
+import { analyzeTopology } from '../engine/architectureAdvisor';
 import { FailurePanel } from './FailurePanel';
 import { TopologyCanvas } from './TopologyCanvas';
 import { ComponentPalette, buildNode } from './ComponentPalette';
 import { SimulationTerminal } from './SimulationTerminal';
 import { MetricsPanel } from './MetricsPanel';
+import { TracePanel } from './TracePanel';
 import { ResizableVerticalPanel, ResizableBottomPanel } from './ResizablePanel';
 import { useSimulation } from '../engine/useSimulation';
+import { calculateTopologyCost } from '../engine/costModel';
+import { validateConnection } from '../engine/connectionRules';
 import type {
   LabScenario, Topology, TopologyNode, TopologyEdge,
   StudentAction, LogEntry, ComponentKind,
@@ -268,37 +274,51 @@ function getSliders(kind: string): ResourceSlider[] {
     case 'api_gateway':
     case 'worker':
       return [
-        { key: 'replicas',             label: 'Replicas',       icon: <Server size={12} />,   unit: '',     min: 1,  max: 20,     step: 1 },
-        { key: 'memoryMb',             label: 'RAM',            icon: <HardDrive size={12} />, unit: 'MB',   min: 128, max: 32768, step: 128 },
-        { key: 'maxRequestsPerSecond', label: 'Max RPS',        icon: <Activity size={12} />, unit: '/s',   min: 50, max: 10000,  step: 50 },
-        { key: 'avgServiceTimeMs',     label: 'Service Time',   icon: <Gauge size={12} />,    unit: 'ms',   min: 5,  max: 2000,   step: 5 },
+        { key: 'replicas',             label: 'Replicas',       icon: <Server size={12} />,    unit: '',     min: 1,   max: 20,    step: 1 },
+        { key: 'cpuCores',             label: 'vCPU Cores',     icon: <Cpu size={12} />,       unit: 'c',    min: 1,   max: 64,    step: 1 },
+        { key: 'memoryMb',             label: 'RAM',            icon: <HardDrive size={12} />, unit: 'MB',   min: 256, max: 65536, step: 256 },
+        { key: 'storageGb',            label: 'Storage',        icon: <Database size={12} />,  unit: 'GB',   min: 10,  max: 2000,  step: 10 },
+        { key: 'networkBandwidthMbps', label: 'Internet Speed', icon: <Wifi size={12} />,      unit: 'Mbps', min: 100, max: 20000, step: 100 },
+        { key: 'maxRequestsPerSecond', label: 'Max RPS / Rep',  icon: <Activity size={12} />,  unit: '/s',   min: 50,  max: 10000, step: 50 },
+        { key: 'avgServiceTimeMs',     label: 'Service Time',   icon: <Gauge size={12} />,     unit: 'ms',   min: 5,   max: 2000,  step: 5 },
       ];
     case 'database':
       return [
-        { key: 'maxConnections',  label: 'Connection Pool', icon: <Database size={12} />, unit: '',    min: 10,  max: 2000, step: 10 },
-        { key: 'avgQueryTimeMs',  label: 'Query Time',      icon: <Gauge size={12} />,    unit: 'ms',  min: 1,   max: 500,  step: 1 },
+        { key: 'cpuCores',             label: 'vCPU Cores',      icon: <Cpu size={12} />,       unit: 'c',    min: 1,   max: 64,    step: 1 },
+        { key: 'memoryMb',             label: 'RAM (Buffer)',    icon: <HardDrive size={12} />, unit: 'MB',   min: 512, max: 131072, step: 512 },
+        { key: 'storageGb',            label: 'Storage',         icon: <Database size={12} />,  unit: 'GB',   min: 10,  max: 5000,  step: 10 },
+        { key: 'diskIops',             label: 'Disk Speed',      icon: <Zap size={12} />,       unit: 'IOPS', min: 500, max: 50000, step: 500 },
+        { key: 'networkBandwidthMbps', label: 'Internet Speed',  icon: <Wifi size={12} />,      unit: 'Mbps', min: 100, max: 20000, step: 100 },
+        { key: 'maxConnections',       label: 'Connection Pool', icon: <Layers size={12} />,    unit: '',     min: 10,  max: 2000,  step: 10 },
+        { key: 'avgQueryTimeMs',       label: 'Query Time',      icon: <Gauge size={12} />,     unit: 'ms',   min: 1,   max: 500,   step: 1 },
       ];
     case 'read_replica':
       return [
-        { key: 'maxConnections',   label: 'Connection Pool', icon: <Database size={12} />, unit: '',   min: 10, max: 2000, step: 10 },
-        { key: 'replicationLagMs', label: 'Replication Lag', icon: <Gauge size={12} />,   unit: 'ms', min: 0,  max: 2000, step: 10 },
+        { key: 'cpuCores',             label: 'vCPU Cores',      icon: <Cpu size={12} />,       unit: 'c',    min: 1,   max: 64,    step: 1 },
+        { key: 'memoryMb',             label: 'RAM',             icon: <HardDrive size={12} />, unit: 'MB',   min: 512, max: 65536, step: 512 },
+        { key: 'storageGb',            label: 'Storage',         icon: <Database size={12} />,  unit: 'GB',   min: 10,  max: 5000,  step: 10 },
+        { key: 'networkBandwidthMbps', label: 'Internet Speed',  icon: <Wifi size={12} />,      unit: 'Mbps', min: 100, max: 20000, step: 100 },
+        { key: 'maxConnections',       label: 'Connection Pool', icon: <Layers size={12} />,    unit: '',     min: 10,  max: 2000,  step: 10 },
+        { key: 'replicationLagMs',     label: 'Replication Lag', icon: <Gauge size={12} />,     unit: 'ms',   min: 0,   max: 2000,  step: 10 },
       ];
     case 'cache':
       return [
-        { key: 'maxSizeBytes',  label: 'Cache Size',   icon: <HardDrive size={12} />, unit: 'MB',  min: 64, max: 65536, step: 64,
-          // displayed as MB, stored as bytes — handled in render
-        },
-        { key: 'hitRatioTarget', label: 'Target Hit %', icon: <Activity size={12} />, unit: '%',   min: 10, max: 99,    step: 1 },
-        { key: 'ttlSeconds',     label: 'TTL',          icon: <Gauge size={12} />,    unit: 's',   min: 1,  max: 86400, step: 1 },
+        { key: 'memoryMb',             label: 'Redis RAM',       icon: <HardDrive size={12} />, unit: 'MB',   min: 128,  max: 65536,  step: 128 },
+        { key: 'cpuCores',             label: 'vCPU Cores',      icon: <Cpu size={12} />,       unit: 'c',    min: 1,    max: 32,     step: 1 },
+        { key: 'networkBandwidthMbps', label: 'Internet Speed',  icon: <Wifi size={12} />,      unit: 'Mbps', min: 100,  max: 20000,  step: 100 },
+        { key: 'maxRequestsPerSecond', label: 'Max Ops/sec',     icon: <Activity size={12} />,  unit: '/s',   min: 1000, max: 200000, step: 1000 },
+        { key: 'hitRatioTarget',       label: 'Target Hit %',    icon: <Zap size={12} />,       unit: '%',    min: 10,   max: 99,     step: 1 },
+        { key: 'ttlSeconds',           label: 'TTL',             icon: <Gauge size={12} />,     unit: 's',    min: 1,    max: 86400,  step: 10 },
       ];
     case 'load_balancer':
       return [
-        { key: 'maxConnectionsPerBackend', label: 'Max Connections/Backend', icon: <Layers size={12} />, unit: '', min: 100, max: 50000, step: 100 },
+        { key: 'maxConnectionsPerBackend', label: 'Max Connections', icon: <Layers size={12} />, unit: '',     min: 100, max: 50000, step: 100 },
+        { key: 'networkBandwidthMbps',     label: 'Internet Speed',  icon: <Wifi size={12} />,   unit: 'Mbps', min: 100, max: 40000, step: 500 },
       ];
     case 'rate_limiter':
       return [
-        { key: 'requestsPerSecond', label: 'RPS Limit',     icon: <Gauge size={12} />,    unit: '/s', min: 10,  max: 100000, step: 10 },
-        { key: 'burstCapacity',     label: 'Burst Capacity', icon: <Activity size={12} />, unit: '',   min: 10,  max: 200000, step: 10 },
+        { key: 'requestsPerSecond', label: 'RPS Limit',      icon: <Gauge size={12} />,    unit: '/s', min: 10, max: 100000, step: 10 },
+        { key: 'burstCapacity',     label: 'Burst Capacity', icon: <Activity size={12} />, unit: '',   min: 10, max: 200000, step: 10 },
       ];
     case 'queue':
     case 'event_stream':
@@ -307,8 +327,11 @@ function getSliders(kind: string): ResourceSlider[] {
       ];
     case 'client':
       return [
-        { key: 'requestsPerSecond', label: 'Base RPS',    icon: <Activity size={12} />, unit: '/s',   min: 10, max: 50000, step: 10 },
-        { key: 'burstFactor',       label: 'Burst Factor', icon: <Zap size={12} />,      unit: '×',    min: 1,  max: 20,    step: 0.5 },
+        { key: 'concurrentUsers',   label: 'Concurrent Users', icon: <Users size={12} />,     unit: '',   min: 50,  max: 100000, step: 50 },
+        { key: 'requestsPerSecond', label: 'Requests / sec',   icon: <Activity size={12} />,  unit: '/s', min: 10,  max: 50000,  step: 10 },
+        { key: 'payloadSizeKb',     label: 'Payload Size',     icon: <HardDrive size={12} />, unit: 'KB', min: 1,   max: 2048,   step: 4 },
+        { key: 'readRatio',         label: 'Read Ratio',       icon: <Gauge size={12} />,     unit: '%',  min: 0,   max: 100,    step: 5 },
+        { key: 'burstFactor',       label: 'Burst Factor',     icon: <Zap size={12} />,       unit: '×',  min: 1,   max: 20,     step: 0.5 },
       ];
     default:
       return [];
@@ -332,16 +355,33 @@ const ResourceInspector: React.FC<{
   const makeActionId = () => `action-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
   const displayValue = (slider: ResourceSlider): number => {
-    let v = (cfg[slider.key] as number) ?? slider.min;
-    if (slider.key === 'maxSizeBytes') v = v / (1024 * 1024);   // bytes → MB
-    if (slider.key === 'hitRatioTarget') v = Math.round(v * 100);
+    let v = (cfg[slider.key] as number);
+    if (v === undefined || v === null) {
+      if (slider.key === 'memoryMb' && typeof cfg['maxSizeBytes'] === 'number') {
+        v = (cfg['maxSizeBytes'] as number) / (1024 * 1024);
+      } else {
+        v = slider.min;
+      }
+    }
+    if (slider.key === 'maxSizeBytes') v = v / (1024 * 1024);
+    if (slider.key === 'hitRatioTarget' || slider.key === 'readRatio') v = Math.round(v * 100);
     return v;
   };
 
   const storeValue = (slider: ResourceSlider, displayV: number): number => {
     if (slider.key === 'maxSizeBytes') return displayV * 1024 * 1024;
-    if (slider.key === 'hitRatioTarget') return displayV / 100;
+    if (slider.key === 'hitRatioTarget' || slider.key === 'readRatio') return displayV / 100;
     return displayV;
+  };
+
+  const formatSliderVal = (slider: ResourceSlider, dv: number): string => {
+    if (slider.unit === 'MB') {
+      return dv >= 1024 ? `${(dv / 1024).toFixed(1)} GB` : `${dv} MB`;
+    }
+    if (slider.unit === 'Mbps') {
+      return dv >= 1000 ? `${(dv / 1000).toFixed(1)} Gbps` : `${dv} Mbps`;
+    }
+    return `${dv}${slider.unit}`;
   };
 
   return (
@@ -390,12 +430,68 @@ const ResourceInspector: React.FC<{
               </div>
             </div>
 
+            {/* 2x2 Hardware & Capacity Mini-Gauges */}
+            {(m.cpuUtilization != null || m.memoryTotalMb != null || m.bandwidthTotalMbps != null || m.storageTotalGb != null) && (
+              <div style={{
+                display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 10,
+              }}>
+                {m.cpuUtilization != null && (
+                  <div style={{ padding: '5px 7px', borderRadius: 7, background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)' }}>
+                    <div style={{ fontSize: 9, color: 'var(--ua-text-muted)' }}>CPU</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, fontFamily: 'monospace', color: m.cpuUtilization > 0.85 ? '#EF4444' : 'var(--ua-text-primary)' }}>
+                      {Math.round(m.cpuUtilization * 100)}%
+                    </div>
+                  </div>
+                )}
+                {m.memoryTotalMb != null && m.memoryUsedMb != null && (
+                  <div style={{ padding: '5px 7px', borderRadius: 7, background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)' }}>
+                    <div style={{ fontSize: 9, color: 'var(--ua-text-muted)' }}>RAM</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, fontFamily: 'monospace', color: m.memoryUsedMb / m.memoryTotalMb > 0.9 ? '#EF4444' : 'var(--ua-text-primary)' }}>
+                      {(m.memoryUsedMb / 1024).toFixed(1)}/{(m.memoryTotalMb / 1024).toFixed(0)}G
+                    </div>
+                  </div>
+                )}
+                {m.bandwidthTotalMbps != null && m.bandwidthUsedMbps != null && (
+                  <div style={{ padding: '5px 7px', borderRadius: 7, background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)' }}>
+                    <div style={{ fontSize: 9, color: 'var(--ua-text-muted)' }}>Network</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, fontFamily: 'monospace', color: m.bandwidthUsedMbps / m.bandwidthTotalMbps > 0.9 ? '#EF4444' : 'var(--ua-text-primary)' }}>
+                      {m.bandwidthUsedMbps}/{m.bandwidthTotalMbps >= 1000 ? `${(m.bandwidthTotalMbps / 1000).toFixed(0)}G` : `${m.bandwidthTotalMbps}M`}
+                    </div>
+                  </div>
+                )}
+                {m.storageTotalGb != null && m.storageUsedGb != null && (
+                  <div style={{ padding: '5px 7px', borderRadius: 7, background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)' }}>
+                    <div style={{ fontSize: 9, color: 'var(--ua-text-muted)' }}>Storage</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, fontFamily: 'monospace', color: m.storageUsedGb / m.storageTotalGb > 0.9 ? '#EF4444' : 'var(--ua-text-primary)' }}>
+                      {m.storageUsedGb}/{m.storageTotalGb}G
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Metric rows */}
             {[
               ['RPS In/Out', `${Math.round(m.requestsIn)} / ${Math.round(m.requestsOut)}`],
               ['Dropped', `${Math.round(m.requestsDropped)}`],
               ['Latency', `${Math.round(m.avgLatencyMs)}ms`],
               ['Error Rate', `${Math.round(m.errorRate * 100)}%`],
+              m.cpuUtilization != null ? ['CPU', `${Math.round(m.cpuUtilization * 100)}%`] : null,
+              m.memoryTotalMb != null && m.memoryUsedMb != null
+                ? ['RAM', `${(m.memoryUsedMb / 1024).toFixed(1)} / ${(m.memoryTotalMb / 1024).toFixed(1)} GB`]
+                : null,
+              m.bandwidthTotalMbps != null && m.bandwidthUsedMbps != null
+                ? ['Network', `${m.bandwidthUsedMbps} / ${m.bandwidthTotalMbps >= 1000 ? (m.bandwidthTotalMbps / 1000).toFixed(1) + 'G' : m.bandwidthTotalMbps + 'M'}`]
+                : null,
+              m.storageTotalGb != null && m.storageUsedGb != null
+                ? ['Storage', `${m.storageUsedGb} / ${m.storageTotalGb} GB`]
+                : null,
+              m.maxSupportedUsers != null
+                ? ['Est. Max Users', `~${m.maxSupportedUsers.toLocaleString()}`]
+                : null,
+              m.bottleneck && m.bottleneck !== 'healthy'
+                ? ['Bottleneck', m.bottleneck.toUpperCase()]
+                : null,
               m.queueDepth ? ['Queue Depth', `${m.queueDepth}`] : null,
               m.connections != null ? ['Connections', `${m.connections} / ${m.maxConnections ?? '?'}`] : null,
               (m.cacheHits ?? 0) + (m.cacheMisses ?? 0) > 0
@@ -406,7 +502,10 @@ const ResourceInspector: React.FC<{
               <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0',
                 borderBottom: '1px solid var(--ua-border)' }}>
                 <span style={{ fontSize: 10, color: 'var(--ua-text-muted)' }}>{label}</span>
-                <span style={{ fontSize: 10, fontWeight: 600, fontFamily: 'monospace', color: 'var(--ua-text-primary)' }}>
+                <span style={{
+                  fontSize: 10, fontWeight: 600, fontFamily: 'monospace',
+                  color: label === 'Bottleneck' ? '#EF4444' : 'var(--ua-text-primary)',
+                }}>
                   {value}
                 </span>
               </div>
@@ -435,9 +534,7 @@ const ResourceInspector: React.FC<{
                       </label>
                       <span style={{ fontSize: 10.5, fontWeight: 700, fontFamily: 'monospace',
                         color: 'var(--ua-text-primary)' }}>
-                        {slider.unit === 'MB' && slider.key === 'maxSizeBytes'
-                          ? `${dv >= 1024 ? (dv / 1024).toFixed(1) + ' GB' : dv + ' MB'}`
-                          : `${dv}${slider.unit}`}
+                        {formatSliderVal(slider, dv)}
                       </span>
                     </div>
                     <input
@@ -447,12 +544,11 @@ const ResourceInspector: React.FC<{
                       onChange={e => {
                         const displayed = Number(e.target.value);
                         const stored = storeValue(slider, displayed);
-                        onUpdateConfig(node.id, { [slider.key]: stored });
-                        onAction({
-                          id: makeActionId(), kind: 'configure_node',
-                          payload: { nodeId: node.id, key: slider.key, value: stored },
-                          appliedAt: Date.now(),
-                        });
+                        const patch: Record<string, unknown> = { [slider.key]: stored };
+                        if (slider.key === 'concurrentUsers') {
+                          patch['requestsPerSecond'] = Math.max(10, Math.round(stored * 0.5));
+                        }
+                        onUpdateConfig(node.id, patch);
                       }}
                       style={{ width: '100%', accentColor: 'var(--ua-primary-500)', cursor: 'pointer' }}
                     />
@@ -465,6 +561,91 @@ const ResourceInspector: React.FC<{
                 );
               })}
             </div>
+          </section>
+        )}
+
+        {/* Database Internals (Index & Pooler) */}
+        {node.kind === 'database' && (
+          <section style={{
+            padding: '8px 10px', borderRadius: 9,
+            background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)',
+            display: 'flex', flexDirection: 'column', gap: 8,
+          }}>
+            <p style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase',
+              letterSpacing: '0.06em', color: 'var(--ua-text-muted)', margin: 0 }}>
+              DB Internals
+            </p>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--ua-text-primary)' }}>Indexed Queries</div>
+                <div style={{ fontSize: 9.5, color: cfg['indexedQueries'] === false ? '#EF4444' : 'var(--ua-text-muted)' }}>
+                  {cfg['indexedQueries'] === false ? 'Full-table scan (6× slower, 4× IOPS)' : 'B-Tree index active'}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={cfg['indexedQueries'] !== false}
+                onChange={e => onUpdateConfig(node.id, { indexedQueries: e.target.checked })}
+                style={{ accentColor: 'var(--ua-primary-500)', cursor: 'pointer' }}
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--ua-text-primary)' }}>Connection Pooler</div>
+                <div style={{ fontSize: 9.5, color: 'var(--ua-text-muted)' }}>
+                  PgBouncer multiplexing (3× pool)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(cfg['connectionPooler'])}
+                onChange={e => onUpdateConfig(node.id, { connectionPooler: e.target.checked })}
+                style={{ accentColor: 'var(--ua-primary-500)', cursor: 'pointer' }}
+              />
+            </label>
+          </section>
+        )}
+
+        {/* Redis Internals (Eviction & Stampede Protection) */}
+        {node.kind === 'cache' && (
+          <section style={{
+            padding: '8px 10px', borderRadius: 9,
+            background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)',
+            display: 'flex', flexDirection: 'column', gap: 8,
+          }}>
+            <p style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase',
+              letterSpacing: '0.06em', color: 'var(--ua-text-muted)', margin: 0 }}>
+              Redis Internals
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
+              <span style={{ fontWeight: 600, color: 'var(--ua-text-primary)' }}>Eviction Policy</span>
+              <select
+                value={String(cfg['evictionPolicy'] ?? 'lru')}
+                onChange={e => onUpdateConfig(node.id, { evictionPolicy: e.target.value })}
+                style={{
+                  padding: '3px 6px', borderRadius: 6, border: '1px solid var(--ua-border)',
+                  background: 'var(--ua-surface)', color: 'var(--ua-text-primary)', fontSize: 10.5, fontWeight: 600,
+                }}
+              >
+                <option value="lru">LRU (Least Recently Used)</option>
+                <option value="lfu">LFU (Best for hot keys)</option>
+                <option value="fifo">FIFO (Simple queue)</option>
+              </select>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', fontSize: 11 }}>
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--ua-text-primary)' }}>Stampede Protection</div>
+                <div style={{ fontSize: 9.5, color: 'var(--ua-text-muted)' }}>
+                  Mutex / jitter on TTL expiry
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(cfg['stampedeProtection'])}
+                onChange={e => onUpdateConfig(node.id, { stampedeProtection: e.target.checked })}
+                style={{ accentColor: 'var(--ua-primary-500)', cursor: 'pointer' }}
+              />
+            </label>
           </section>
         )}
 
@@ -628,6 +809,9 @@ interface SimControlsProps {
   status: string;
   simTime: number;
   speed: number;
+  p50LatencyMs?: number;
+  successRate?: number;
+  monthlyCostUsd?: number;
   onStart: () => void;
   onPause: () => void;
   onStep: () => void;
@@ -636,7 +820,8 @@ interface SimControlsProps {
 }
 
 const SimControls: React.FC<SimControlsProps> = ({
-  status, simTime, speed, onStart, onPause, onStep, onReset, onSpeedChange,
+  status, simTime, speed, p50LatencyMs, successRate, monthlyCostUsd,
+  onStart, onPause, onStep, onReset, onSpeedChange,
 }) => {
   const isRunning   = status === 'running';
   const isCompleted = status === 'completed';
@@ -727,6 +912,34 @@ const SimControls: React.FC<SimControlsProps> = ({
           {fmt(simTime)} elapsed
         </span>
       </div>
+
+      {/* Live System Health & Cost Summary */}
+      {p50LatencyMs !== undefined && p50LatencyMs > 0 && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 6, padding: '2px 8px', borderRadius: 8,
+          background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)',
+          fontSize: 10.5, fontFamily: 'monospace', flexShrink: 0,
+        }}>
+          <span style={{ color: p50LatencyMs > 150 ? '#EF4444' : 'var(--ua-text-primary)', fontWeight: 700 }}>
+            p50 {p50LatencyMs}ms
+          </span>
+          {successRate !== undefined && (
+            <span style={{ color: successRate < 0.95 ? '#EF4444' : '#10B981', fontWeight: 700 }}>
+              {(successRate * 100).toFixed(1)}%
+            </span>
+          )}
+        </div>
+      )}
+      {monthlyCostUsd !== undefined && monthlyCostUsd > 0 && (
+        <div style={{
+          padding: '2px 8px', borderRadius: 8,
+          background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)',
+          fontSize: 10.5, fontFamily: 'monospace', fontWeight: 600,
+          color: 'var(--ua-text-secondary)', flexShrink: 0,
+        }} title="Estimated monthly infrastructure cost">
+          ${monthlyCostUsd}/mo
+        </div>
+      )}
 
       {/* Status chip */}
       <div style={{
@@ -961,8 +1174,21 @@ const SaveLoadModal: React.FC<{
 // ─────────────────────────────────────────────────────────────────────────────
 // MAIN WORKSPACE
 // ─────────────────────────────────────────────────────────────────────────────
-type BottomTab = 'metrics' | 'terminal' | 'logs' | 'incidents';
-type RightTab  = 'inspector' | 'incidents' | 'failures';
+type BottomTab = 'trace' | 'metrics' | 'terminal' | 'logs' | 'incidents';
+type RightTab  = 'inspector' | 'advisor' | 'incidents' | 'failures';
+
+interface BreakReport {
+  maxHealthyUsers: number;
+  brokeAtUsers: number;
+  brokeAtRps: number;
+  bottleneckNodeId?: string;
+  bottleneckNodeLabel?: string;
+  bottleneckResource?: string;
+  p95LatencyMs: number;
+  passedAll?: boolean;
+}
+
+const RAMP_STEPS = [250, 500, 1000, 1500, 2000, 3000, 5000, 7500, 10000, 15000, 20000, 30000, 50000];
 
 function makeEdgeId() { return `edge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; }
 
@@ -984,11 +1210,21 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
   const { state, samples, logs, error, ready, controls } = useSimulation(freeScenario);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<BottomTab>('metrics');
+  const [activeTab, setActiveTab] = useState<BottomTab>('trace');
   const [rightTab,  setRightTab]  = useState<RightTab>('inspector');
   const [speed, setSpeed] = useState(1);
   const [showDesignModal, setShowDesignModal] = useState(false);
   const [designName, setDesignName] = useState('');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [rampIndex, setRampIndex] = useState<number | null>(null);
+  const [breakReport, setBreakReport] = useState<BreakReport | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 4200);
+  }, []);
 
   const isRunning   = state?.status === 'running';
   const simTime     = state?.simulationTime ?? 0;
@@ -1011,10 +1247,20 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
   }, [controls, simTime, topology.nodes.length]);
 
   const handleAddEdge = useCallback((fromId: string, toId: string) => {
+    const fromNode = topology.nodes.find(n => n.id === fromId);
+    const toNode   = topology.nodes.find(n => n.id === toId);
+    if (!fromNode || !toNode) return;
+
+    const check = validateConnection(fromNode, toNode, topology.edges);
+    if (!check.allowed) {
+      showToast(check.reason ?? 'Invalid connection.');
+      return;
+    }
+
     const edge: TopologyEdge = { id: makeEdgeId(), fromId, toId, label: 'HTTP' };
     dispatchTopo({ type: 'ADD_EDGE', edge });
     controls.applyAction({ id: `a-${Date.now()}`, kind: 'add_edge', payload: { edge }, appliedAt: simTime });
-  }, [controls, simTime]);
+  }, [controls, simTime, topology.nodes, topology.edges, showToast]);
 
   const handleDeleteNode = useCallback((id: string) => {
     dispatchTopo({ type: 'DELETE_NODE', id });
@@ -1099,8 +1345,9 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
       dispatchTopo({ type: 'RESET', topology: topo });
       setSelectedNodeId(null);
       setDesignName(d.name);
+      controls.reset({ ...freeScenario, initialTopology: topo });
     } catch { /* ignore corrupt JSON */ }
-  }, []);
+  }, [controls, freeScenario]);
 
   const handleDeleteDesign = useCallback((id: string) => {
     persistDesigns(loadSavedDesigns().filter(d => d.id !== id));
@@ -1132,6 +1379,7 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
             dispatchTopo({ type: 'RESET', topology: topo });
             setDesignName(parsed.name ?? '');
             setSelectedNodeId(null);
+            controls.reset({ ...freeScenario, initialTopology: topo });
           }
         } catch { /* invalid file */ }
       };
@@ -1140,12 +1388,112 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
     input.click();
   }, []);
 
+  // Live summary stats for top bar
+  const traces = state?.traces ?? [];
+  const primaryTrace = traces[0];
+  const monthlyCostUsd = calculateTopologyCost(topology.nodes).totalMonthly;
+  const advisorTips = analyzeTopology(topology, liveMetrics);
+  const advisorWarnCount = advisorTips.filter(t => t.severity === 'warning').length;
+
+  // Auto-Ramp "Find Breaking Point" mode
+  const applyUsersToClients = useCallback((users: number) => {
+    const rps = Math.max(10, Math.round(users * 0.5));
+    topology.nodes
+      .filter(n => n.kind === 'client')
+      .forEach(c => {
+        handleUpdateConfig(c.id, { concurrentUsers: users, requestsPerSecond: rps });
+      });
+  }, [topology.nodes, handleUpdateConfig]);
+
+  const handleStart = useCallback(() => {
+    const workerNodes = state?.topology.nodes.length ?? 0;
+    const workerEdges = state?.topology.edges.length ?? 0;
+    if (workerNodes !== topology.nodes.length || workerEdges !== topology.edges.length) {
+      controls.reset({ ...freeScenario, initialTopology: topology });
+      window.setTimeout(() => controls.start(), 60);
+      return;
+    }
+    controls.start();
+  }, [state?.topology.nodes.length, state?.topology.edges.length, topology, controls, freeScenario]);
+
+  const startBreakTest = useCallback(() => {
+    if (!topology.nodes.some(n => n.kind === 'client')) {
+      showToast('Add a Users / Load node first to run a Break Test.');
+      return;
+    }
+    setBreakReport(null);
+    setRampIndex(0);
+    applyUsersToClients(RAMP_STEPS[0]);
+    if (!isRunning) handleStart();
+  }, [topology.nodes, showToast, applyUsersToClients, isRunning, handleStart]);
+
+  // Step through RAMP_STEPS every 1.2s while active
+  useEffect(() => {
+    if (rampIndex === null) return;
+    const timer = window.setTimeout(() => {
+      const next = rampIndex + 1;
+      if (next >= RAMP_STEPS.length) {
+        const maxU = RAMP_STEPS[RAMP_STEPS.length - 1];
+        setBreakReport({
+          maxHealthyUsers: maxU,
+          brokeAtUsers: maxU,
+          brokeAtRps: Math.round(maxU * 0.5),
+          p95LatencyMs: primaryTrace?.p95LatencyMs ?? 0,
+          passedAll: true,
+        });
+        setRampIndex(null);
+        return;
+      }
+      setRampIndex(next);
+      applyUsersToClients(RAMP_STEPS[next]);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [rampIndex, applyUsersToClients, primaryTrace?.p95LatencyMs]);
+
+  // Detect breaking point from live metrics or trace p95
+  useEffect(() => {
+    if (rampIndex === null) return;
+    const currentUsers = RAMP_STEPS[rampIndex];
+    const maxHealthyUsers = rampIndex > 0 ? RAMP_STEPS[rampIndex - 1] : 0;
+
+    let brokenNode: TopologyNode | undefined;
+    let maxSat = 0;
+    for (const n of topology.nodes) {
+      if (n.kind === 'client' || n.kind === 'monitoring') continue;
+      const m = liveMetrics[n.id];
+      if (!m) continue;
+      if ((m.saturation >= 0.92 || m.errorRate >= 0.05) && m.saturation >= maxSat) {
+        maxSat = m.saturation;
+        brokenNode = n;
+      }
+    }
+
+    const p95 = primaryTrace?.p95LatencyMs ?? 0;
+    if (brokenNode || p95 >= 500) {
+      const m = brokenNode ? liveMetrics[brokenNode.id] : undefined;
+      setBreakReport({
+        maxHealthyUsers,
+        brokeAtUsers: currentUsers,
+        brokeAtRps: Math.round(currentUsers * 0.5),
+        bottleneckNodeId: brokenNode?.id,
+        bottleneckNodeLabel: brokenNode?.label ?? 'End-to-End Latency',
+        bottleneckResource: m?.bottleneck && m.bottleneck !== 'healthy'
+          ? m.bottleneck.toUpperCase()
+          : (p95 >= 500 ? 'LATENCY > 500ms' : 'SATURATION'),
+        p95LatencyMs: Math.round(p95),
+        passedAll: false,
+      });
+      setRampIndex(null);
+    }
+  }, [rampIndex, liveMetrics, primaryTrace?.p95LatencyMs, topology.nodes]);
+
   // Bottom tabs
   const BTABS: { id: BottomTab; label: string; icon: typeof Activity; badge?: number }[] = [
-    { id: 'metrics',   label: 'Metrics',   icon: Gauge },
-    { id: 'terminal',  label: 'Terminal',  icon: TerminalIcon },
-    { id: 'logs',      label: 'Logs',      icon: ScrollText },
-    { id: 'incidents', label: 'Incidents', icon: Siren,
+    { id: 'trace',     label: 'Request Trace', icon: Activity },
+    { id: 'metrics',   label: 'Metrics',       icon: Gauge },
+    { id: 'terminal',  label: 'Terminal',      icon: TerminalIcon },
+    { id: 'logs',      label: 'Logs',          icon: ScrollText },
+    { id: 'incidents', label: 'Incidents',     icon: Siren,
       badge: activeIncidents.length > 0 ? activeIncidents.length : undefined },
   ];
 
@@ -1180,8 +1528,74 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
           </p>
         </div>
 
-        {/* Save / Load / Import / Export */}
-        <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+        {/* Preset & Save / Load / Import / Export */}
+        <div style={{ display: 'flex', gap: 5, flexShrink: 0, alignItems: 'center' }}>
+          <select
+            aria-label="Load architecture preset"
+            defaultValue=""
+            onChange={e => {
+              const preset = SANDBOX_PRESETS.find(p => p.id === e.target.value);
+              if (!preset) return;
+              dispatchTopo({ type: 'RESET', topology: preset.topology });
+              setSelectedNodeId(null);
+              setDesignName(preset.name);
+              controls.reset({ ...freeScenario, initialTopology: preset.topology });
+              e.target.value = '';
+            }}
+            style={{
+              padding: '5px 8px', borderRadius: 8,
+              border: '1px solid var(--ua-border)', background: 'var(--ua-surface)',
+              color: 'var(--ua-text-secondary)', fontSize: 11, fontWeight: 600, cursor: 'pointer',
+            }}
+          >
+            <option value="" disabled>Load Preset…</option>
+            {SANDBOX_PRESETS.map(p => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+          {topology.nodes.some(n => n.kind === 'client') && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 3, padding: '2px 6px', borderRadius: 8,
+              background: 'var(--ua-surface-soft)', border: '1px solid var(--ua-border)' }}>
+              <Users size={11} color="var(--ua-text-muted)" />
+              <span style={{ fontSize: 10, color: 'var(--ua-text-muted)', marginRight: 2 }}>Load:</span>
+              {[500, 1000, 5000, 20000].map(u => (
+                <button
+                  key={u}
+                  title={`Simulate ${u.toLocaleString()} concurrent users (${Math.round(u * 0.5)} RPS)`}
+                  onClick={() => {
+                    topology.nodes
+                      .filter(n => n.kind === 'client')
+                      .forEach(c => {
+                        handleUpdateConfig(c.id, {
+                          concurrentUsers: u,
+                          requestsPerSecond: Math.round(u * 0.5),
+                        });
+                      });
+                  }}
+                  style={{
+                    padding: '2px 6px', borderRadius: 5, border: 'none',
+                    background: 'var(--ua-surface)', color: 'var(--ua-text-primary)',
+                    fontSize: 10, fontWeight: 600, cursor: 'pointer',
+                  }}
+                >
+                  {u >= 1000 ? `${u / 1000}k` : u}
+                </button>
+              ))}
+              <button
+                onClick={() => (rampIndex !== null ? setRampIndex(null) : startBreakTest())}
+                title="Auto-ramp users to find your architecture's exact breaking point"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 3,
+                  padding: '2px 7px', borderRadius: 5, border: 'none', marginLeft: 2,
+                  background: rampIndex !== null ? '#EF4444' : '#6366F1',
+                  color: '#fff', fontSize: 10, fontWeight: 700, cursor: 'pointer',
+                }}
+              >
+                <TrendingUp size={10} />
+                {rampIndex !== null ? `Stop (${RAMP_STEPS[rampIndex] >= 1000 ? `${RAMP_STEPS[rampIndex] / 1000}k` : RAMP_STEPS[rampIndex]})` : 'Break Test'}
+              </button>
+            </div>
+          )}
           <button onClick={() => setShowDesignModal(true)} title="Save / Load designs" style={{
             display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 8,
             border: '1px solid var(--ua-border)', background: 'var(--ua-surface)',
@@ -1231,7 +1645,10 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
         status={state?.status ?? 'idle'}
         simTime={simTime}
         speed={speed}
-        onStart={controls.start}
+        p50LatencyMs={primaryTrace?.totalLatencyMs}
+        successRate={primaryTrace?.successRate}
+        monthlyCostUsd={monthlyCostUsd}
+        onStart={handleStart}
         onPause={controls.pause}
         onStep={() => controls.step(500)}
         onReset={handleReset}
@@ -1305,11 +1722,15 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
           <div style={{ display: 'flex', borderBottom: '1px solid var(--ua-border)', flexShrink: 0 }}>
             {([
               { id: 'inspector', label: 'Inspector', icon: Sliders },
+              { id: 'advisor',   label: 'Advisor',   icon: Compass },
               { id: 'failures',  label: 'Failures',  icon: Zap },
               { id: 'incidents', label: 'Chaos',     icon: Siren },
             ] as { id: RightTab; label: string; icon: typeof Sliders }[]).map(tab => {
               const Icon = tab.icon;
               const active = rightTab === tab.id;
+              const badgeCount =
+                tab.id === 'incidents' ? activeIncidents.length :
+                tab.id === 'advisor' ? advisorWarnCount : 0;
               return (
                 <button key={tab.id} onClick={() => setRightTab(tab.id)} style={{
                   flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -1319,11 +1740,12 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
                   cursor: 'pointer', whiteSpace: 'nowrap',
                 }}>
                   <Icon size={12} /> {tab.label}
-                  {tab.id === 'incidents' && activeIncidents.length > 0 && (
-                    <span style={{ width: 15, height: 15, borderRadius: '50%', background: '#EF4444',
+                  {badgeCount > 0 && (
+                    <span style={{ width: 15, height: 15, borderRadius: '50%',
+                      background: tab.id === 'advisor' ? '#F59E0B' : '#EF4444',
                       color: '#fff', fontSize: 8.5, fontWeight: 800,
                       display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      {activeIncidents.length}
+                      {badgeCount}
                     </span>
                   )}
                 </button>
@@ -1354,6 +1776,68 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
                   </p>
                 </div>
               )
+            ) : rightTab === 'advisor' ? (
+              <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <p style={{ fontSize: 10, color: 'var(--ua-text-muted)', margin: 0 }}>
+                  Live structural &amp; bottleneck review of your architecture:
+                </p>
+                {advisorTips.length === 0 ? (
+                  <p style={{ fontSize: 11.5, color: 'var(--ua-text-muted)', marginTop: 12 }}>
+                    Add components to the canvas to receive live HLD design feedback.
+                  </p>
+                ) : (
+                  advisorTips.map(tip => {
+                    const border =
+                      tip.severity === 'warning' ? '#F59E0B' :
+                      tip.severity === 'success' ? '#10B981' : 'var(--ua-border)';
+                    const bg =
+                      tip.severity === 'warning' ? 'rgba(245,158,11,0.08)' :
+                      tip.severity === 'success' ? 'rgba(16,185,129,0.08)' : 'var(--ua-surface-soft)';
+                    return (
+                      <div key={tip.id} style={{
+                        padding: '9px 10px', borderRadius: 9,
+                        border: `1px solid ${border}`, background: bg,
+                        display: 'flex', flexDirection: 'column', gap: 4,
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {tip.severity === 'warning'
+                            ? <AlertTriangle size={12} color="#D97706" />
+                            : tip.severity === 'success'
+                            ? <CheckCircle size={12} color="#10B981" />
+                            : <Compass size={12} color="var(--ua-primary-500)" />}
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ua-text-primary)' }}>
+                            {tip.title}
+                          </span>
+                        </div>
+                        <p style={{ fontSize: 10.5, color: 'var(--ua-text-secondary)', margin: 0, lineHeight: 1.45 }}>
+                          {tip.description}
+                        </p>
+                        {tip.nodeIds && tip.nodeIds.length > 0 && (
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+                            {tip.nodeIds.map(nid => {
+                              const n = topology.nodes.find(x => x.id === nid);
+                              if (!n) return null;
+                              return (
+                                <button
+                                  key={nid}
+                                  onClick={() => { setSelectedNodeId(nid); setRightTab('inspector'); }}
+                                  style={{
+                                    padding: '2px 7px', borderRadius: 5, fontSize: 10, fontWeight: 600,
+                                    border: '1px solid var(--ua-border)', background: 'var(--ua-surface)',
+                                    color: 'var(--ua-primary-500)', cursor: 'pointer',
+                                  }}
+                                >
+                                  Inspect {n.label} →
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             ) : rightTab === 'failures' ? (
               <FailurePanel
                 nodes={topology.nodes}
@@ -1410,6 +1894,15 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
 
         {/* Panel content */}
         <div style={{ flex: 1, overflow: 'hidden', padding: '8px 12px' }}>
+          {activeTab === 'trace'     && (
+            <div style={{ height: '100%', overflowY: 'auto' }}>
+              <TracePanel
+                traces={traces}
+                isRunning={isRunning}
+                onSelectNode={id => { setSelectedNodeId(id); setRightTab('inspector'); }}
+              />
+            </div>
+          )}
           {activeTab === 'metrics'   && <div style={{ height: '100%', overflowY: 'auto' }}><MetricsPanel state={state} samples={samples} /></div>}
           {activeTab === 'terminal'  && <div style={{ height: '100%' }}><SimulationTerminal state={state} className="h-full" /></div>}
           {activeTab === 'logs'      && <div style={{ height: '100%' }}><LogViewer logs={logs} /></div>}
@@ -1426,6 +1919,91 @@ export const LabWorkspace: React.FC<{ scenario: LabScenario }> = ({ scenario }) 
           )}
         </div>
       </ResizableBottomPanel>
+
+      {/* ── Break Test Capacity Report ─────────────────────────────────── */}
+      {breakReport && (
+        <div
+          role="status"
+          style={{
+            position: 'fixed', top: 104, left: '50%', transform: 'translateX(-50%)',
+            zIndex: 1150, display: 'flex', alignItems: 'center', gap: 12,
+            padding: '10px 14px', borderRadius: 12,
+            background: 'var(--ua-surface)',
+            border: `1.5px solid ${breakReport.passedAll ? '#10B981' : '#6366F1'}`,
+            boxShadow: '0 10px 28px rgba(0,0,0,0.18)',
+            maxWidth: '92vw',
+          }}
+        >
+          {breakReport.passedAll
+            ? <CheckCircle size={18} color="#10B981" style={{ flexShrink: 0 }} />
+            : <TrendingUp size={18} color="#6366F1" style={{ flexShrink: 0 }} />}
+          <div style={{ fontSize: 11.5 }}>
+            <div style={{ fontWeight: 700, color: 'var(--ua-text-primary)' }}>
+              {breakReport.passedAll
+                ? `Passed max stress test: ${breakReport.maxHealthyUsers.toLocaleString()} users (${breakReport.brokeAtRps.toLocaleString()} RPS)`
+                : `Breaking Point: ${breakReport.brokeAtUsers.toLocaleString()} users (${breakReport.brokeAtRps.toLocaleString()} RPS)`}
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--ua-text-secondary)', marginTop: 2 }}>
+              {breakReport.passedAll
+                ? `p95 Latency: ${breakReport.p95LatencyMs}ms — your architecture handled every ramp step!`
+                : `Max healthy: ${breakReport.maxHealthyUsers.toLocaleString()} users · First bottleneck: ${breakReport.bottleneckNodeLabel} (${breakReport.bottleneckResource}) · p95: ${breakReport.p95LatencyMs}ms`}
+            </div>
+          </div>
+          {breakReport.bottleneckNodeId && (
+            <button
+              onClick={() => {
+                setSelectedNodeId(breakReport.bottleneckNodeId!);
+                setRightTab('inspector');
+              }}
+              style={{
+                padding: '5px 10px', borderRadius: 7, border: 'none',
+                background: '#6366F1', color: '#fff', fontSize: 10.5, fontWeight: 700, cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Inspect Bottleneck
+            </button>
+          )}
+          <button
+            onClick={() => setBreakReport(null)}
+            aria-label="Close capacity report"
+            style={{
+              border: 'none', background: 'none', color: 'var(--ua-text-muted)',
+              cursor: 'pointer', padding: '0 4px', fontSize: 14, lineHeight: 1,
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* ── Toast notification (invalid connections) ───────────────────── */}
+      {toastMsg && (
+        <div
+          role="alert"
+          style={{
+            position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)',
+            zIndex: 1200, display: 'flex', alignItems: 'center', gap: 8,
+            padding: '9px 14px', borderRadius: 10,
+            background: '#FEF2F2', border: '1.5px solid #EF4444', color: '#991B1B',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.16)', fontSize: 12, fontWeight: 600,
+            maxWidth: '90vw',
+          }}
+        >
+          <AlertTriangle size={14} color="#EF4444" style={{ flexShrink: 0 }} />
+          <span>{toastMsg}</span>
+          <button
+            onClick={() => setToastMsg(null)}
+            aria-label="Dismiss message"
+            style={{
+              border: 'none', background: 'none', color: '#991B1B',
+              cursor: 'pointer', padding: '0 2px', fontSize: 13, lineHeight: 1,
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ── Save/Load Modal ────────────────────────────────────────────── */}
       {showDesignModal && (

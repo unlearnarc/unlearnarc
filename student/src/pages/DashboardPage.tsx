@@ -12,6 +12,7 @@ import {
   Flame, GraduationCap, Map as MapIcon, Play, Sparkles, Star, Target, Trophy,
 } from 'lucide-react';
 import './dashboard.css';
+import { useLearningDays } from '../components/profile/useLearningDays';
 
 interface EnrolledCourse { courseId: string }
 interface Role { id: string; name: string; description?: string }
@@ -62,14 +63,14 @@ export const DashboardPage: React.FC = () => {
   const attempts = historyPage?.content ?? [];
   const roles: Role[] = rolesQuery.data?.data?.data ?? [];
   const firstName = user?.name?.trim().split(/\s+/)[0] || t('dashboard.defaultName');
-  const streak = user?.currentStreak;
-  const milestone = Math.max(7, Math.ceil(((streak ?? 0) + 1) / 7) * 7);
-  const streakProgress = Math.min(100, ((streak ?? 0) / milestone) * 100);
+  const learningDays = useLearningDays();
+  const learned = learningDays.data?.filter(day => !day.restDay).length;
+  const learningLabel = t('learningJournal.title', 'Days you learned something');
   const number = (value: number | undefined) => value === undefined ? '—' : value.toLocaleString(i18n.language);
   const firstCourse = myCourses[0];
   const stats = [
-    { icon: Flame, value: number(streak), label: copy('dayStreak'), detail: copy('bestStreak', { count: user?.longestStreak ?? 0 }), tone: 'warm', to: '/profile' },
-    { icon: Star, value: number(user?.points), label: copy('learningPoints'), detail: copy('pointsHint'), tone: 'gold', to: '/leaderboard' },
+    { icon: Flame, value: number(learned), label: learningLabel, detail: t('learningJournal.window', 'Recorded over the last 400 days'), tone: 'warm', to: '/profile' },
+    { icon: Star, value: number(user?.points), label: copy('learningPoints'), detail: copy('pointsHint'), tone: 'gold', to: user?.focusOwnProgress === true ? '/profile' : '/leaderboard' },
     { icon: BookOpen, value: enrollQuery.isSuccess && coursesQuery.isSuccess ? number(myCourses.length) : '—', label: copy('coursesStarted'), detail: copy('coursesHint'), tone: 'blue', to: '/my-courses' },
     { icon: Target, value: historyQuery.isSuccess ? number(historyPage?.totalElements ?? attempts.length) : '—', label: copy('practiceRounds'), detail: copy('practiceHint'), tone: 'mint', to: '/tests?view=history' },
   ];
@@ -154,10 +155,8 @@ export const DashboardPage: React.FC = () => {
         <aside className="study-side-column" aria-label={copy('journeyLabel')}>
           <section className="study-streak study-panel" aria-labelledby="study-streak-title">
             <span className="study-icon study-tone-warm"><Flame size={27} aria-hidden="true" /></span>
-            <h2 id="study-streak-title">{copy('streakTitle')}</h2><p>{copy('streakHint')}</p>
-            <div className="study-streak-count"><strong>{number(streak)}</strong><span>{copy('dayStreak')}</span></div>
-            <div className="study-progress-label"><span>{copy('nextMilestone')}</span><strong>{copy('days', { count: milestone })}</strong></div>
-            <div className="study-progress" role="progressbar" aria-label={copy('nextMilestone')} aria-valuemin={0} aria-valuemax={milestone} aria-valuenow={streak ?? 0}><span style={{ width: `${streakProgress}%` }} /></div>
+            <h2 id="study-streak-title">{learningLabel}</h2><p>{t('learningJournal.encouragement', 'Learning adds up. Rest when you need to—there is no streak to lose.')}</p>
+            <div className="study-streak-count"><strong>{number(learned)}</strong><span>{t('learningJournal.window', 'Recorded over the last 400 days')}</span></div>
             <Link className="study-text-link" to="/profile">{copy('activityCalendar')}<ArrowRight size={15} className="ua-flip-rtl" /></Link>
           </section>
 

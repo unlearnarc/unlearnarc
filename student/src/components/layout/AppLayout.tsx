@@ -58,7 +58,7 @@ export const AppLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-background">
-      {!fullScreen && <RankChangeNotifier />}
+      {!fullScreen && user?.focusOwnProgress !== true && <RankChangeNotifier />}
       {!fullScreen && (
         <AppSidebar
           collapsed={collapsed}

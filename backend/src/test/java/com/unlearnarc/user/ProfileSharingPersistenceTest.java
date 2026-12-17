@@ -22,7 +22,7 @@ class ProfileSharingPersistenceTest {
     @Autowired LeaderboardService leaderboard;
 
     @Test void sharingAndRankAcknowledgementsPersist() {
-        User student = users.saveAndFlush(User.builder().name("Student").email("student@example.test").points(100L).build());
+        User student = users.saveAndFlush(User.builder().name("Student").email("student@example.test").focusOwnProgress(false).points(100L).build());
         users.saveAndFlush(User.builder().name("Other").email("other@example.test").points(200L).build());
         String token = sharing.setEnabled(student.getEmail(), true).token();
         users.flush();

@@ -54,6 +54,9 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:http://localhost:3002}")
     private String allowedOriginsCsv;
 
+    @Value("${app.auth.google-login-enabled:true}")
+    private boolean googleLoginEnabled;
+
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final UserDetailsService      userDetailsService;
     private final JwtAuthEntryPoint       jwtAuthEntryPoint;
@@ -127,7 +130,8 @@ public class SecurityConfig {
 
             // OAuth2 state nonce needs a real session for the Google round-trip.
             // JWT endpoints are effectively stateless (SecurityContext set per-request).
-            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
+            .sessionManagement(sm -> sm.sessionCreationPolicy(
+                    googleLoginEnabled ? SessionCreationPolicy.IF_REQUIRED : SessionCreationPolicy.STATELESS))
 
             .exceptionHandling(ex -> ex
                     .authenticationEntryPoint(jwtAuthEntryPoint)
@@ -147,7 +151,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST,
                         "/api/v1/auth/login",
                         "/api/v1/auth/refresh",
-                        "/api/v1/user-auth/refresh"
+                        "/api/v1/user-auth/refresh",
+                        // "/api/v1/user-auth/iam",
+                        "/api/v1/auth/iam"
                 ).permitAll()
 
                 .requestMatchers(HttpMethod.GET,
@@ -191,24 +197,24 @@ public class SecurityConfig {
                 .anyRequest().authenticated()
             )
 
-            // ── Google OAuth2 login ──────────────────────────────────────────
-            .oauth2Login(oauth2 -> oauth2
+            // ── JWT filter (skips all /oauth2/** paths internally) ───────────
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+            .authenticationProvider(authenticationProvider());
+
+        // Sign-in is handled by the Combine IAM. The direct Google flow only exists for deployments that
+        // still switch it on explicitly (app.auth.google-login-enabled=true).
+        if (googleLoginEnabled) {
+            http.oauth2Login(oauth2 -> oauth2
                     .redirectionEndpoint(redir ->
                             redir.baseUri("/oauth2/callback/*"))
                     .authorizationEndpoint(auth ->
                             auth.authorizationRequestRepository(authorizationRequestRepository()))
                     .userInfoEndpoint(ui -> ui
-                            // Google with "openid" scope → OIDC login, Spring uses oidcUserService.
-                            // Register BOTH so the local User row is upserted regardless of path.
                             .oidcUserService(googleOAuth2UserService.oidcUserService())
                             .userService(googleOAuth2UserService))
                     .successHandler(oAuth2SuccessHandler)
-                    .failureHandler(oAuth2FailureHandler)
-            )
-
-            // ── JWT filter (skips all /oauth2/** paths internally) ───────────
-            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-            .authenticationProvider(authenticationProvider());
+                    .failureHandler(oAuth2FailureHandler));
+        }
 
         return http.build();
     }

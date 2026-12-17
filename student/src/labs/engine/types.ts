@@ -58,6 +58,8 @@ export type ComponentStatus =
 
 export interface ClientConfig {
   requestsPerSecond: number;   // peak arrival rate
+  concurrentUsers?: number;    // simulated active users (e.g. 1000)
+  payloadSizeKb?: number;      // average request+response payload in KB (drives network Mbps)
   burstFactor: number;         // multiplier applied during burst phases (≥1)
   readRatio: number;           // 0–1
 }
@@ -66,12 +68,15 @@ export interface LoadBalancerConfig {
   algorithm: 'round_robin' | 'least_connections' | 'random' | 'ip_hash';
   healthCheckIntervalMs: number;
   maxConnectionsPerBackend: number;
+  networkBandwidthMbps?: number;
 }
 
 export interface ServiceConfig {
   replicas: number;            // 1–N
   cpuCores: number;
   memoryMb: number;
+  storageGb?: number;          // local disk in GB
+  networkBandwidthMbps?: number; // NIC / internet speed in Mbps
   maxRequestsPerSecond: number;
   avgServiceTimeMs: number;
   maxConcurrentRequests: number;
@@ -79,8 +84,15 @@ export interface ServiceConfig {
 
 export interface DatabaseConfig {
   engine: 'mysql' | 'postgres' | 'mongodb' | 'cassandra';
+  cpuCores?: number;
+  memoryMb?: number;           // RAM / buffer pool in MB
+  storageGb?: number;          // disk capacity in GB
+  diskIops?: number;           // storage IOPS capacity
+  networkBandwidthMbps?: number; // NIC speed in Mbps
   maxConnections: number;
   avgQueryTimeMs: number;
+  indexedQueries?: boolean;    // false = full-table scans (6× slower, 4× IOPS)
+  connectionPooler?: boolean;  // true = PgBouncer-style multiplexing (3× pool)
   replicationEnabled: boolean;
   shardingEnabled: boolean;
   shardCount: number;
@@ -88,6 +100,10 @@ export interface DatabaseConfig {
 }
 
 export interface ReadReplicaConfig {
+  cpuCores?: number;
+  memoryMb?: number;
+  storageGb?: number;
+  networkBandwidthMbps?: number;
   replicationLagMs: number;    // simulated propagation delay
   maxConnections: number;
   avgQueryTimeMs: number;
@@ -96,8 +112,14 @@ export interface ReadReplicaConfig {
 
 export interface CacheConfig {
   maxSizeBytes: number;
+  memoryMb?: number;           // RAM allocated to Redis
+  cpuCores?: number;
+  networkBandwidthMbps?: number;
+  maxRequestsPerSecond?: number;
+  avgLatencyMs?: number;
   ttlSeconds: number;
   evictionPolicy: 'lru' | 'lfu' | 'fifo';
+  stampedeProtection?: boolean; // mutex/jitter prevents thundering herd on TTL expiry
   hitRatioTarget: number;      // 0–1 (used as starting hit ratio)
   warmupSeconds: number;       // seconds before hit ratio reaches target
 }
@@ -190,6 +212,16 @@ export interface Topology {
 // SIMULATION STATE
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type BottleneckKind =
+  | 'healthy'
+  | 'cpu'
+  | 'memory'
+  | 'network'
+  | 'storage'
+  | 'connections'
+  | 'queue'
+  | 'failed';
+
 export interface ComponentMetrics {
   nodeId: string;
   requestsIn: number;          // requests arrived in last interval
@@ -204,6 +236,36 @@ export interface ComponentMetrics {
   replicationLagMs?: number;
   connections?: number;
   maxConnections?: number;
+  // Hardware & network telemetry
+  cpuUtilization?: number;     // 0–1
+  memoryUsedMb?: number;
+  memoryTotalMb?: number;
+  storageUsedGb?: number;
+  storageTotalGb?: number;
+  bandwidthUsedMbps?: number;
+  bandwidthTotalMbps?: number;
+  bottleneck?: BottleneckKind;
+  maxSupportedUsers?: number;
+}
+
+export interface TraceHop {
+  nodeId: string;
+  label: string;
+  kind: ComponentKind;
+  latencyMs: number;
+  saturation: number;
+  bottleneck?: BottleneckKind;
+  note?: string;
+}
+
+export interface RequestTrace {
+  id: string;
+  pathLabel: string;
+  hops: TraceHop[];
+  totalLatencyMs: number;
+  p95LatencyMs: number;
+  successRate: number;         // 0–1
+  throughputRps: number;
 }
 
 export interface SimulationState {
@@ -212,6 +274,7 @@ export interface SimulationState {
   status: 'idle' | 'running' | 'paused' | 'completed' | 'error';
   topology: Topology;
   metrics: Record<string, ComponentMetrics>;  // keyed by nodeId
+  traces?: RequestTrace[];     // end-to-end request path latency breakdowns
   logs: LogEntry[];
   events: SimulationEvent[];
   activeIncidents: string[];   // incident IDs currently in effect

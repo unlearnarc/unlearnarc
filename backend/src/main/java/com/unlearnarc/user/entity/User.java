@@ -9,7 +9,9 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "`user`")
+@Table(name = "`user`", indexes = {
+        @Index(name = "idx_user_points", columnList = "points")
+})
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class User {
 
@@ -73,6 +75,11 @@ public class User {
     /** Last global standing acknowledged by the student app; null is first visit. */
     @Column(name = "last_seen_rank")
     private Integer lastSeenRank;
+
+    /** New students opt into competition; migrated students retain their view. */
+    @Column(name = "focus_own_progress", nullable = false, columnDefinition = "boolean default true")
+    @Builder.Default
+    private Boolean focusOwnProgress = true;
 
     @Column(name = "google_id", unique = true, columnDefinition = "VARCHAR(100)")
     private String googleId;

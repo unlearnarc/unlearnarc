@@ -6,6 +6,12 @@ import { leaderboardAPI } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { Spinner, EmptyState, InitialsBadge } from '../components/ui';
 import './leaderboard.css';
+import { LearningPreferences } from '../components/profile/LearningPreferences';
+
+export function LeaderboardPage() {
+  const { user } = useAuth();
+  return user?.focusOwnProgress === true ? <LearningPreferences /> : <CompetitiveLeaderboard />;
+}
 
 /* =============================================================================
    LeaderboardPage — points-based ranking across the whole platform.
@@ -150,7 +156,7 @@ const RankRow: React.FC<{ row: Row }> = ({ row }) => {
   );
 };
 
-export const LeaderboardPage: React.FC = () => {
+const CompetitiveLeaderboard: React.FC = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
   const [scope, setScope]   = useState<'GLOBAL' | 'REGION'>('GLOBAL');

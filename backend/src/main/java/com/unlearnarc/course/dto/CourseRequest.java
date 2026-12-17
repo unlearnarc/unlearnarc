@@ -13,7 +13,6 @@ public class CourseRequest {
     @NotBlank(message = "Course name must not be blank")
     private String name;
 
-    @NotBlank(message = "Image URL must not be blank")
     private String imgUrl;
 
     @NotNull(message = "Total time must not be null")

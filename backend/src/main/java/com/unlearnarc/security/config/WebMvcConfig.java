@@ -23,7 +23,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
         registry.addInterceptor(loginRateLimitInterceptor)
                 .addPathPatterns(
                         "/api/v1/auth/login",
-                        "/api/v1/user-auth/refresh");
+                        "/api/v1/user-auth/refresh",
+                        "/api/v1/user-auth/iam",
+                        "/api/v1/auth/iam");
 
         // 2. API rate-limit — all /api/v1/** routes
         registry.addInterceptor(apiRateLimitInterceptor)

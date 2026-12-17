@@ -124,7 +124,7 @@ start_proc() {
   #   1) per-process plain log ($logfile)
   #   2) combined timestamped session log ($SESSION_LOG), prefixed with [label]
   #   3) colourised console output (stdout)
-  ) > >(awk \
+  ) >>(awk \
           -v plain="$logfile" \
           -v sess="$SESSION_LOG" \
           -v lbl="$label" \
@@ -223,6 +223,11 @@ if [ "$START_BACKEND" = true ]; then
   # shellcheck disable=SC2086
   # Isolate the running server from IDE compilation and Maven test/clean output.
   # Never clean this directory while the backend is running.
+  # Local sign-in with a Combine account uses the IAM on this machine unless told otherwise.
+  export IAM_ISSUER="${IAM_ISSUER:-http://localhost:8080/realms/combine}"
+  # The local IAM cannot send verification emails yet, so its accounts are unverified. Local only:
+  # production keeps the default (true) because accounts are matched by email.
+  export IAM_REQUIRE_VERIFIED_EMAIL="${IAM_REQUIRE_VERIFIED_EMAIL:-false}"
   start_proc "backend" "$CYAN" "$BACKEND_DIR" $MVN_CMD -Dapp.build.directory=target-dev spring-boot:run
 fi
 

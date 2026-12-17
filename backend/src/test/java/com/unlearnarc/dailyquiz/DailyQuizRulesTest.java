@@ -13,6 +13,20 @@ class DailyQuizRulesTest {
     final Instant now=today.atTime(12,0).atZone(zone).toInstant();
     Event event(int n,boolean correct){return new Event("e"+n,"s"+(n%3),"q"+n,"t",Difficulty.MEDIUM,correct,now.minusSeconds(n));}
     Evidence evidence(List<Event> events){return rules.evidence("t",events,null,today,zone);}
+    @Test void completedTopicGetsMaintenanceWithoutFabricatedMastery() {
+        var e = evidence(List.of());
+        assertThat(rules.reason(e, true, true)).isEqualTo(Reason.MAINTENANCE_REVIEW);
+        assertThat(e.state()).isEqualTo(State.NOT_ASSESSED);
+        var picks = rules.select(List.of(new Candidate("q", "t", Difficulty.EASY, null)),
+            Map.of("t", e), Set.of("t"), Set.of("t"), today, zone, 1);
+        assertThat(picks.get(0).reason()).isEqualTo(Reason.MAINTENANCE_REVIEW);
+    }
+    @Test void completedTopicStillReceivesWeakAreaPracticeAndDueRevision() {
+        var weak = evidence(List.of(event(1, false), event(2, false), event(3, false)));
+        assertThat(rules.reason(weak, true, true)).isEqualTo(Reason.LOW_TOPIC_MASTERY);
+        var due = rules.evidence("t", List.of(), now.minusSeconds(86400 * 7), today, zone);
+        assertThat(rules.reason(due, true, true)).isEqualTo(Reason.REVISION_DUE);
+    }
     @Test void noAttemptsAreNotWeak(){assertThat(evidence(List.of()).state()).isEqualTo(State.NOT_ASSESSED);}
     @Test void oneWrongIsLowConfidence(){var e=evidence(List.of(event(1,false)));assertThat(e.state()).isEqualTo(State.INSUFFICIENT_DATA);assertThat(e.confidence()).isEqualTo("LOW");}
     @Test void oneCorrectCannotEstablishMastery(){assertThat(evidence(List.of(event(1,true))).state()).isEqualTo(State.INSUFFICIENT_DATA);}

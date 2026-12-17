@@ -4,8 +4,9 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Clock, GraduationCap, ChevronDown, ChevronRight, PlayCircle,
   Video, FileText, File, Zap, Activity, ScrollText,
-  BookOpen, ChevronRight as ArrowRight,
+  BookOpen, ChevronRight as ArrowRight, Check,
 } from 'lucide-react';
+import { clsx } from 'clsx';
 import { Badge } from './Badge';
 import { Spinner } from './Spinner';
 import { studyMaterialAPI, noteAPI } from '../../api/endpoints';
@@ -29,9 +30,18 @@ const MaterialIcon: React.FC<{ type: string }> = ({ type }) => {
 interface TopicRowProps {
   topic: Topic;
   index: number;
+  completed?: boolean;
+  completionDisabled?: boolean;
+  onToggleComplete?: (nextCompleted: boolean) => void;
 }
 
-export const TopicRow: React.FC<TopicRowProps> = ({ topic, index }) => {
+export const TopicRow: React.FC<TopicRowProps> = ({
+  topic,
+  index,
+  completed = false,
+  completionDisabled = false,
+  onToggleComplete,
+}) => {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const [open, setOpen] = useState(() => searchParams.get('topic') === topic.id);
@@ -55,12 +65,33 @@ export const TopicRow: React.FC<TopicRowProps> = ({ topic, index }) => {
   return (
     <div className="min-w-0 border border-border rounded-[10px] overflow-hidden">
       <div className="flex items-center gap-1 bg-surface pr-2 sm:pr-3">
+        {onToggleComplete && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={completed}
+            aria-label={completed ? `Mark "${topic.name}" as not completed` : `Mark "${topic.name}" as completed`}
+            disabled={completionDisabled}
+            onClick={() => onToggleComplete(!completed)}
+            className={clsx(
+              'ml-3 sm:ml-4 w-5 h-5 rounded-[6px] border flex items-center justify-center shrink-0 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:opacity-50',
+              completed
+                ? 'bg-success border-success text-white'
+                : 'border-border bg-surface hover:border-primary-400',
+            )}
+          >
+            {completed && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setOpen(v => !v)}
           aria-expanded={open}
           aria-controls={open ? contentId : undefined}
-          className="flex flex-1 min-w-0 items-start sm:items-center gap-2 sm:gap-3 px-3 sm:px-5 py-3 sm:py-4 hover:bg-surface-soft transition text-left"
+          className={clsx(
+            'flex flex-1 min-w-0 items-start sm:items-center gap-2 sm:gap-3 py-3 sm:py-4 hover:bg-surface-soft transition text-left',
+            onToggleComplete ? 'px-2 sm:px-3' : 'px-3 sm:px-5',
+          )}
         >
           <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-primary-50 text-primary-500 flex items-center justify-center text-xs font-bold shrink-0">
             {index + 1}

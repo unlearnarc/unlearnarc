@@ -69,6 +69,25 @@ export const CourseDetailPage: React.FC = () => {
     },
   });
 
+  const topicCompletionMutation = useMutation({
+    mutationFn: ({ topicId, completed }: { topicId: string; completed: boolean }) =>
+      enrollmentAPI.setTopicCompletion(topicId, completed),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['course-progress', id] });
+      queryClient.invalidateQueries({ queryKey: ['my-learnings'] });
+      queryClient.invalidateQueries({ queryKey: ['roadmap'] });
+    },
+  });
+
+  const courseCompletionMutation = useMutation({
+    mutationFn: (completed: boolean) => enrollmentAPI.setCourseCompletion(id!, completed),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['course-progress', id] });
+      queryClient.invalidateQueries({ queryKey: ['my-learnings'] });
+      queryClient.invalidateQueries({ queryKey: ['roadmap'] });
+    },
+  });
+
   const course = courseRes?.data?.data;
   const topics: Topic[] = topicsRes?.data?.data ?? [];
   const pools  = poolRes?.data?.data ?? [];
@@ -156,6 +175,14 @@ export const CourseDetailPage: React.FC = () => {
           </div>
           <div className="flex flex-wrap gap-3 mt-6">
             {renderLearningButton()}
+            {enrolled && (
+              <Link
+                to={`/courses/${encodeURIComponent(course.id)}/mind-map`}
+                className="inline-flex items-center gap-2 bg-white/15 text-white px-3 py-2 rounded-[10px] text-xs font-semibold hover:bg-white/25 transition border border-white/20"
+              >
+                <Layers size={14} aria-hidden="true" /> Open Mind Map
+              </Link>
+            )}
             {pools.length > 0 && (
               <Link
                 /* Direct flow: fixed pool mix drawn from the union of this
@@ -176,9 +203,34 @@ export const CourseDetailPage: React.FC = () => {
         <section className="card course-learning-progress" aria-label="Your learning progress" aria-busy={progressQuery.isLoading}>
           <div className="course-learning-progress__summary">
             <h2>{progress?.completed ? 'Course completed' : 'Learning progress'}</h2>
-            {!progressQuery.isLoading && !progressQuery.isError && progress && (
-              <p>{progress.completedTopics ?? 0}/{progress.totalTopics ?? topics.length} quizzes · <strong>{Math.round(progressPercent)}%</strong></p>
-            )}
+            <div className="flex items-center gap-3">
+              {!progressQuery.isLoading && !progressQuery.isError && progress && (
+                <>
+                  <p>{progress.completedTopics ?? 0}/{progress.totalTopics ?? topics.length} topics · <strong>{Math.round(progressPercent)}%</strong></p>
+                  {topics.length > 0 && (
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={!!progress.completed}
+                      disabled={courseCompletionMutation.isPending}
+                      onClick={() => courseCompletionMutation.mutate(!progress.completed)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary transition disabled:opacity-50"
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition ${
+                          progress.completed
+                            ? 'bg-success border-success text-white'
+                            : 'border-border bg-surface hover:border-primary-400'
+                        }`}
+                      >
+                        {progress.completed && <Check size={11} strokeWidth={3} aria-hidden="true" />}
+                      </span>
+                      {progress.completed ? 'Completed' : 'Mark all completed'}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
           {progressQuery.isLoading ? <Spinner size="sm" /> : progressQuery.isError ? (
             <button className="btn-secondary" onClick={() => progressQuery.refetch()}>Retry loading progress</button>
@@ -196,6 +248,7 @@ export const CourseDetailPage: React.FC = () => {
                 <span className="course-liquid-progress__wave" aria-hidden="true" />
               </div>
             </div>
+            <p className="course-learning-progress__score">Check off topics as you finish them or score above 60% on each topic quiz to complete this course.</p>
             {typeof progress.bestCourseScore === 'number' && Number.isFinite(progress.bestCourseScore) && <p className="course-learning-progress__score">Best course quiz: {progress.bestCourseScore.toFixed(2)}%</p>}
           </>}
         </section>
@@ -228,12 +281,21 @@ export const CourseDetailPage: React.FC = () => {
                 const bestScore = topicProgress?.bestScore;
                 return (
                   <div key={topic.id}>
-                    {typeof bestScore === 'number' && Number.isFinite(bestScore) && (
+                    {isAuthenticated && !progressQuery.isLoading && !progressQuery.isError && (
                       <p className="text-xs text-text-muted px-2 pb-1">
-                        {topicProgress?.completed ? 'Completed' : 'Keep practicing'} · Best quiz: {bestScore.toFixed(2)}%
+                        {topicProgress?.completed ? 'Completed' : typeof bestScore === 'number' ? 'Keep practicing' : 'Not completed'}
+                        {typeof bestScore === 'number' && Number.isFinite(bestScore) && <> · Best quiz: {bestScore.toFixed(2)}%</>}
                       </p>
                     )}
-                    <TopicRow topic={topic} index={i} />
+                    <TopicRow
+                      topic={topic}
+                      index={i}
+                      completed={topicProgress?.completed ?? false}
+                      completionDisabled={topicCompletionMutation.isPending}
+                      onToggleComplete={isAuthenticated
+                        ? (nextCompleted) => topicCompletionMutation.mutate({ topicId: topic.id, completed: nextCompleted })
+                        : undefined}
+                    />
                   </div>
                 );
               })}

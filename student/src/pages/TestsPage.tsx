@@ -638,6 +638,8 @@ export const TestsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['insights-dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['insights-improvement'] });
       queryClient.invalidateQueries({ queryKey: ['course-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['study-plan'] });
+      queryClient.invalidateQueries({ queryKey: ['daily-insights'] });
       queryClient.invalidateQueries({ queryKey: ['roadmap'] });
     },
   });
